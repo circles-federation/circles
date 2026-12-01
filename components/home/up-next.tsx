@@ -4,7 +4,7 @@ import { EmptyState, LinkRow, StatusPill, BOXED_ROWS } from "@/components/shared
 import { DateTile } from "@/components/events/date-tile";
 import { RsvpButton } from "@/components/events/rsvp-button";
 import { useAppState } from "@/components/providers/app-state-provider";
-import { isAttending, isMyEvent, meetingLink } from "@/lib/events.util";
+import { declineOf, isAttending, isMyEvent, meetingLink } from "@/lib/events.util";
 import { fmtTime, hasEnded, parseDay } from "@/lib/format.util";
 import { awaitingConsent } from "@/lib/governance.util";
 import { useCirclesById, useClock } from "@/lib/hooks";
@@ -27,9 +27,9 @@ const where = (e: Event) => (meetingLink(e.location) ? "Online" : e.location);
    not merely everything in your circles (that's the Events tab), each saying
    which. Its link goes to all of yours, past ones included. While you're
    going to nothing, it's never a dead end: the next couple of events in
-   your circles, each with its RSVP, which moves it up into yours. */
+   your circles you haven't said you can't go to, each with its RSVP, which moves it up into yours. */
 export function UpNext() {
-  const { events, profile, rsvpState, toggleRsvp } = useAppState();
+  const { events, profile, rsvpState, setRsvp } = useAppState();
   const byId = useCirclesById();
   const now = useClock();
   const upcoming = events
@@ -41,7 +41,7 @@ export function UpNext() {
   const series = new Set<string>();
   const suggested = mine.length === 0
     ? upcoming
-        .filter((e) => !isMine(e) && !e.cancelled)
+        .filter((e) => !isMine(e) && !e.cancelled && !declineOf(e, profile.id))
         .filter((e) => !e.repeat || (!series.has(e.repeat.seriesId) && !!series.add(e.repeat.seriesId)))
         .slice(0, SUGGESTED)
     : [];
@@ -79,7 +79,7 @@ export function UpNext() {
                 title={e.title}
                 detail={[byId[e.circleId]?.name, fmtTime(e.start), where(e)].filter(Boolean).join(" · ")}
                 // one with roles is signed up for on its page, a role at a time
-                {...(e.roles && e.roles.length > 0 ? {} : { trailing: <RsvpButton going={false} onToggle={() => toggleRsvp(e.id)} /> })}
+                {...(e.roles && e.roles.length > 0 ? {} : { trailing: <RsvpButton going={false} onToggle={() => setRsvp(e.id, true)} /> })}
               />
             ))}
           </div>

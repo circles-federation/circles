@@ -130,6 +130,12 @@ export async function guestRsvpRow(id: string) {
   return rows[0];
 }
 
+// the row behind a waiting code's handle, which the app never gives out
+export async function guestRsvpId(handle: string): Promise<string> {
+  const { rows } = await db.execute<{ id: string }>(sql`select id from event_guest_rsvps where code_handle = ${handle}`);
+  return rows[0]!.id;
+}
+
 export async function guestRsvpCount(): Promise<number> {
   const { rows } = await db.execute<{ n: number }>(sql`select count(*)::int as n from event_guest_rsvps`);
   return rows[0]!.n;

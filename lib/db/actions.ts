@@ -382,6 +382,9 @@ export async function setRsvpAction(id: string, going: boolean) {
   return asMember((memberId) => events.setRsvp(memberId, id, going));
 }
 
+export async function declineEventAction(id: string, message: string) {
+  return asMember((memberId) => events.declineEvent(memberId, id, message));
+}
 
 export async function toggleRoleSlotAction(id: string, roleKey: string) {
   return asMember((memberId) => events.toggleRoleSlot(memberId, id, roleKey));

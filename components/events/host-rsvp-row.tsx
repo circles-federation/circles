@@ -1,17 +1,24 @@
-import { RsvpButton } from "./rsvp-button";
+import { useState } from "react";
+import { DeclineDialog } from "./decline-dialog";
+import { RsvpEnded } from "./rsvp-button";
+import { RsvpMenu } from "./rsvp-menu";
 import { Avatar, Eyebrow } from "@/components/shared";
 import { hostingCircleId, isProposal, organizerCredit } from "@/lib/governance.util";
 import { useCirclesById, useMemberById, useEventEnded } from "@/lib/hooks";
+import { declineOf } from "@/lib/events.util";
 import { hasRoles, roleShort, shiftAtRisk, shiftNeedsSlots } from "@/lib/roles.util";
 import type { Circle, Event, Member } from "@/lib/types";
 
 interface HostRsvpRowProps {
   event: Event;
   going?: boolean;
+  viewerId: number;
   attendeeCount: number;
   onOpenCircle: (circle: Circle) => void;
   onOpenMember: (member: Member) => void;
-  onToggleRsvp: () => void;
+  onRsvp: (going: boolean) => void;
+  // saves "can't go" and its note, returning why not if it couldn't be
+  onDecline: (message: string) => Promise<string | null>;
 }
 
 /* Who's hosting/proposing this event and which circle it's for (who can see
@@ -20,13 +27,17 @@ interface HostRsvpRowProps {
    circle-hosted event its circle hasn't consented to yet (its proposal is
    where that's answered). When a circle hosts, it's named as the host and the
    person who created it as its proposer. */
-export function HostRsvpRow({ event: e, going, attendeeCount, onOpenCircle, onOpenMember, onToggleRsvp }: HostRsvpRowProps) {
+export function HostRsvpRow({ event: e, going, viewerId, attendeeCount, onOpenCircle, onOpenMember, onRsvp, onDecline }: HostRsvpRowProps) {
   const byId = useCirclesById();
   const memberById = useMemberById();
   const host = memberById(e.organizerId);
   const hostCircleId = hostingCircleId(e);
   const hostCircle = hostCircleId ? byId[hostCircleId] : undefined;
   const proposal = isProposal(e);
+  const [declining, setDeclining] = useState(false);
+  const decline = declineOf(e, viewerId);
+  // who reads a note left with "can't go" (readsDeclineMessages)
+  const readers = hostCircle ? `members of ${hostCircle.name}` : e.organizerId === viewerId ? "you" : (host?.name ?? "the host");
   // over once it's ended, not just from the next day: nothing more to do on it
   const past = useEventEnded(e);
   const roleStatus = e.cancelled ? "Not running" : shiftAtRisk(e) ? "At risk" : shiftNeedsSlots(e) ? "Needs roles" : "Shift on";
@@ -71,7 +82,11 @@ export function HostRsvpRow({ event: e, going, attendeeCount, onOpenCircle, onOp
       {!hasRoles(e) && !proposal && !e.cancelled && (
         <div className="flex items-center gap-4">
           <span className="font-sans text-sm font-semibold whitespace-nowrap text-soft">{attendeeCount} {past ? "went" : "going"}</span>
-          <RsvpButton going={going} onToggle={onToggleRsvp} big past={past} />
+          {past ? (
+            <RsvpEnded going={going} declined={!!decline} />
+          ) : (
+            <RsvpMenu answer={going ? "going" : decline ? "declined" : null} onGoing={() => onRsvp(true)} onDecline={() => setDeclining(true)} onClear={() => onRsvp(false)} />
+          )}
         </div>
       )}
       {hasRoles(e) && !proposal && (
@@ -79,6 +94,9 @@ export function HostRsvpRow({ event: e, going, attendeeCount, onOpenCircle, onOp
           <Eyebrow className={roleStatusClass}>{roleStatus}</Eyebrow>
           <div className="font-sans text-base font-extrabold">{e.roles.reduce((n, r) => n + roleShort(r), 0)} signed up</div>
         </div>
+      )}
+      {declining && !past && (
+        <DeclineDialog initialMessage={decline?.message} editing={!!decline} readers={readers} onClose={() => setDeclining(false)} onSave={onDecline} />
       )}
     </div>
   );

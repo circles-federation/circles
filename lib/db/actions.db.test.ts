@@ -68,6 +68,7 @@ const CALLS: Record<string, unknown[]> = {
   updateEventDetailsAction: ["x", { ...draft, roles: [], reminders: [24] }],
   cancelEventAction: ["x"],
   setRsvpAction: ["x", true],
+  declineEventAction: ["x", ""],
   toggleRoleSlotAction: ["x", "cook"],
   approveApplicationAction: ["x"],
   declineApplicationAction: ["x", ""],

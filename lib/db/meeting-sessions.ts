@@ -3,7 +3,7 @@ import { db, type Tx } from "./client";
 import { UserFacingError } from "./errors";
 import { MEETING_CHANNEL } from "./meeting-channel";
 import { createTask, getMeetingTasks, type TaskChange } from "./tasks";
-import { circleMembers, circleRoles, circles, circleTasks, eventAgendaItems, eventRsvps, events, meetingAttendance, meetingGuestAttendees, meetingSessions, meetingTopicNotes, memberPhotos, members } from "./schema";
+import { circleMembers, circleRoles, circles, circleTasks, eventAgendaItems, eventDeclines, eventRsvps, events, meetingAttendance, meetingGuestAttendees, meetingSessions, meetingTopicNotes, memberPhotos, members } from "./schema";
 import { MAX_AGENDA_ITEMS, validateAgendaItem } from "@/lib/agenda.util";
 import { eventEndsAt } from "@/lib/events.util";
 import { MEETING_RUN_GRACE_MS, canRunMeeting, canSendMinutes, defaultFacilitator, MAX_MEETING_GUESTS, guestFirstName, lastStep, normalizeGuestEmail, stepAfterTopicAdded, stepAfterTopicMoved, stepAfterTopicRemoved, validateGuestAttendee, validateNotes } from "@/lib/meeting-session.util";
@@ -149,6 +149,12 @@ export async function getMeetingSession(memberId: number, eventId: string): Prom
   });
 }
 
+// being at a meeting is an RSVP, and replaces having said you couldn't go
+async function markGoing(tx: Tx, eventId: string, memberId: number): Promise<void> {
+  await tx.delete(eventDeclines).where(and(eq(eventDeclines.eventId, eventId), eq(eventDeclines.memberId, memberId)));
+  await tx.insert(eventRsvps).values({ eventId, memberId }).onConflictDoNothing();
+}
+
 /* Starts the meeting, or joins it if it's already going: from its start time
    until a day after its end, once. The agenda is copied into it, the
    facilitator is the circle's Facilitator (or, if there's none, whoever
@@ -172,7 +178,7 @@ export async function startMeeting(memberId: number, eventId: string, now: Date 
     await tx.insert(meetingSessions).values({ eventId, facilitatorId: defaultFacilitator(holder?.id ?? null, memberId, memberIds), startedAt: now });
     await tx.insert(meetingTopicNotes).values(agenda.map((a, position) => ({ eventId, position, category: a.category, title: a.title, details: a.details })));
     await tx.insert(meetingAttendance).values({ eventId, memberId });
-    await tx.insert(eventRsvps).values({ eventId, memberId }).onConflictDoNothing();
+    await markGoing(tx, eventId, memberId);
     await announce(tx, eventId);
     const started = await readSession(tx, eventId);
     if (!started) throw new MeetingError(GONE);
@@ -299,7 +305,7 @@ export async function setPresent(memberId: number, eventId: string, targetId: nu
     if (!(await isMember(tx, event.circleId, targetId))) throw new MeetingError("They aren't a member of this circle.");
     if (present) {
       await tx.insert(meetingAttendance).values({ eventId, memberId: targetId }).onConflictDoNothing();
-      await tx.insert(eventRsvps).values({ eventId, memberId: targetId }).onConflictDoNothing();
+      await markGoing(tx, eventId, targetId);
     } else {
       // their RSVP stays: it may be theirs from before the meeting
       await tx.delete(meetingAttendance).where(and(eq(meetingAttendance.eventId, eventId), eq(meetingAttendance.memberId, targetId)));

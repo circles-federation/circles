@@ -1,15 +1,16 @@
-import { UserIcon, XCircleIcon, CheckCircleIcon } from "@heroicons/react/24/outline";
+import { XCircleIcon, CheckCircleIcon } from "@heroicons/react/24/outline";
 import clsx from "clsx";
 import { EventFacts } from "./event-facts";
 import { EventHeader } from "./event-header";
-import { GuestRsvp } from "./guest-rsvp";
+import { GuestPlaceholder } from "./guest-placeholder";
+import { GuestRsvp, type GuestAnswered } from "./guest-rsvp";
 import { Eyebrow, EyebrowGroup, MastheadGlow } from "@/components/shared";
 import type { SharedEvent } from "@/lib/types";
 
 interface SharedEventPageProps {
   event: SharedEvent;
   // this browser's confirmed RSVP, if it has one
-  guest: { id: string; name: string } | null;
+  guest: GuestAnswered | null;
 }
 
 /* An event as someone without an account sees it, from a share link
@@ -75,7 +76,7 @@ export function SharedEventPage({ event: e, guest }: SharedEventPageProps) {
             {/* a role is taken by a member, so an event with roles has no guest RSVP */}
             {!e.cancelled && !e.ended && !e.hasRoles && (
               <div className="order-1">
-                <GuestRsvp token={e.token} guest={guest} />
+                <GuestRsvp token={e.token} guest={guest} readers={e.hostCircleName ? `members of ${e.hostCircleName}` : e.hostName} />
               </div>
             )}
             <section className="order-4">
@@ -87,9 +88,7 @@ export function SharedEventPage({ event: e, guest }: SharedEventPageProps) {
                 <ul className="m-0 grid list-none grid-cols-[repeat(auto-fill,minmax(min(100%,200px),1fr))] gap-0 border-t border-l border-ink p-0">
                   {e.going.map((name, i) => (
                     <li key={i} className="flex items-center gap-3 border-r border-b border-ink bg-paper p-4">
-                      <div className="flex size-11 shrink-0 items-center justify-center border border-ink bg-faint">
-                        <UserIcon className="size-5 text-soft" strokeWidth={1.5} aria-hidden />
-                      </div>
+                      <GuestPlaceholder />
                       <span className="font-sans text-base font-semibold">{name}</span>
                     </li>
                   ))}

@@ -4,7 +4,7 @@ import { alias } from "drizzle-orm/pg-core";
 import { db, type Tx } from "./client";
 import { UserFacingError } from "./errors";
 import { readPhoto } from "./members";
-import { applications, circleMembers, circles, eventGuestRsvps, eventRsvps, events, memberPhotos, members, user } from "./schema";
+import { applications, circleMembers, circles, eventDeclines, eventGuestRsvps, eventRsvps, events, memberPhotos, members, user } from "./schema";
 import { hasEnded } from "@/lib/events.util";
 import type { CirclePlace } from "@/lib/types";
 import { APPLICATION_NOTE_MAX, BETA_AGREEMENT_VERSION, validateApplication, type ApplicationInput } from "@/lib/applications.util";
@@ -227,13 +227,13 @@ export interface Decision {
 }
 
 /* A new member's RSVPs from before they had an account (lib/db/guest-rsvps.ts)
-   become real ones, for the events they can now see: a live, upcoming event
+   (or can't go) become real ones, for the events they can now see: a live, upcoming event
    shown to the whole city or to their neighborhood, the one circle they start
    in. Any other stays a guest RSVP, which still works from its share link. */
 async function adoptGuestRsvps(tx: Tx, email: string, memberId: number, neighborhoodId: string): Promise<void> {
   const [root] = await tx.select({ id: circles.id }).from(circles).where(isNull(circles.parentId));
   const guests = await tx
-    .select({ id: eventGuestRsvps.id, eventId: events.id, circleId: events.circleId, date: events.date, start: events.start, end: events.end, approvedAt: events.approvedAt, cancelledAt: events.cancelledAt })
+    .select({ id: eventGuestRsvps.id, declined: eventGuestRsvps.declined, message: eventGuestRsvps.message, eventId: events.id, circleId: events.circleId, date: events.date, start: events.start, end: events.end, approvedAt: events.approvedAt, cancelledAt: events.cancelledAt })
     .from(eventGuestRsvps)
     .innerJoin(events, eq(events.id, eventGuestRsvps.eventId))
     .where(and(sql`lower(${eventGuestRsvps.email}) = ${email}`, isNotNull(eventGuestRsvps.confirmedAt)));
@@ -245,7 +245,10 @@ async function adoptGuestRsvps(tx: Tx, email: string, memberId: number, neighbor
       (g.circleId === neighborhoodId || g.circleId === root?.id)
   );
   if (adopt.length === 0) return;
-  await tx.insert(eventRsvps).values(adopt.map((g) => ({ eventId: g.eventId, memberId }))).onConflictDoNothing();
+  const going = adopt.filter((g) => !g.declined);
+  const declined = adopt.filter((g) => g.declined);
+  if (going.length > 0) await tx.insert(eventRsvps).values(going.map((g) => ({ eventId: g.eventId, memberId }))).onConflictDoNothing();
+  if (declined.length > 0) await tx.insert(eventDeclines).values(declined.map((g) => ({ eventId: g.eventId, memberId, message: g.message }))).onConflictDoNothing();
   await tx.delete(eventGuestRsvps).where(inArray(eventGuestRsvps.id, adopt.map((g) => g.id)));
 }
 

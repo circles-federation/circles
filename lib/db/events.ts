@@ -2,18 +2,19 @@ import { randomUUID } from "node:crypto";
 import { and, asc, eq, gte, inArray, isNotNull, isNull, lt, lte, or, sql, type Column, type SQL } from "drizzle-orm";
 import { db, type Tx } from "./client";
 import { UserFacingError } from "./errors";
-import { circleMembers, circleRoles, circles, eventAgendaItems, eventGuestRsvps, eventNotifications, eventRsvps, eventSeries, eventVotes, events, roleMembers, roles } from "./schema";
+import { circleMembers, circleRoles, circles, eventAgendaItems, eventDeclines, eventGuestRsvps, eventNotifications, eventRsvps, eventSeries, eventVotes, events, meetingAttendance, roleMembers, roles } from "./schema";
 import { groupBy } from "./util";
 import { confirmedGuestCount, enqueueGuestCancellations, enqueueGuestUpdates } from "./guest-notifications";
 import { federationHold } from "./federations";
 import { openEventProposal, withdrawEventProposal } from "./proposals";
 import { enqueueCancellationNotifications, enqueueEventNotifications, enqueueProposalApprovalNotifications, enqueueUpdateNotifications, enqueueSlotWarnings, wallClock, withdrawEventNotifications, withdrawReminders, withdrawSlotWarnings } from "./notifications";
 import { circleCanHoldMeetings, circleIsPrivate, hostCanShowTo, isGroup } from "@/lib/circles.util";
-import { eventStartsAt, hasEnded, DEFAULT_REMINDERS, normalizeReminders, remindersWithin, roleKey, validateEventDraft, type EventDetails, type EventDraft, type RoleDraft, type SeriesScope } from "@/lib/events.util";
+import { eventStartsAt, hasEnded, cleanDeclineMessage, validateDeclineMessage, DEFAULT_REMINDERS, normalizeReminders, remindersWithin, roleKey, validateEventDraft, type EventDetails, type EventDraft, type RoleDraft, type SeriesScope } from "@/lib/events.util";
 import { isPastEvent } from "@/lib/format.util";
+import { readsDeclineMessages } from "@/lib/governance.util";
 import { REPEAT_HORIZON_DAYS, addDays, datesBetween, localDay } from "@/lib/recurrence.util";
 import { AUTO_CANCEL_MS, SLOT_WARNING_MS } from "@/lib/roles.util";
-import type { AgendaItem, Event, EventRepeat, Role } from "@/lib/types";
+import type { AgendaItem, Decline, Event, EventRepeat, GuestDecline, Role } from "@/lib/types";
 
 // starts within the hour (or has started): too close to be cancelled
 // automatically for a short slot (see checkUnfilledSlots)
@@ -58,7 +59,7 @@ function toRepeat(s: SeriesRow): EventRepeat {
   return { seriesId: s.id, frequency: s.frequency, startsOn: s.startsOn, ...(s.until !== null ? { until: s.until } : {}) };
 }
 
-function toEvent(row: EventRow, rsvps: number[], votes: number[] | undefined, eventRoles: Role[] | undefined, series: SeriesRow | undefined, agenda: AgendaItem[] | undefined, guests: string[] | undefined): Event {
+function toEvent(row: EventRow, rsvps: number[], votes: number[] | undefined, eventRoles: Role[] | undefined, series: SeriesRow | undefined, agenda: AgendaItem[] | undefined, guests: string[] | undefined, declines: Decline[] | undefined, guestDeclines: GuestDecline[] | undefined): Event {
   return {
     id: row.id,
     title: row.title,
@@ -80,6 +81,8 @@ function toEvent(row: EventRow, rsvps: number[], votes: number[] | undefined, ev
     reminders: row.reminders,
     rsvps,
     ...(guests && guests.length > 0 ? { guests } : {}),
+    ...(declines && declines.length > 0 ? { declines } : {}),
+    ...(guestDeclines && guestDeclines.length > 0 ? { guestDeclines } : {}),
     roles: eventRoles,
     votes,
     ...(agenda ? { agenda } : {}),
@@ -87,16 +90,20 @@ function toEvent(row: EventRow, rsvps: number[], votes: number[] | undefined, ev
   };
 }
 
-async function attachRelations(rows: EventRow[]): Promise<Event[]> {
+/* `viewerId` is the member the events are being read for, who gets the "can't
+   go" messages they may read: their own, and every one on an event they host
+   (readsDeclineMessages). Left out, as for anyone who isn't a signed-in
+   member, no message is included at all. */
+async function attachRelations(rows: EventRow[], viewerId?: number): Promise<Event[]> {
   if (rows.length === 0) return [];
   const ids = rows.map((r) => r.id);
   const seriesIds = [...new Set(rows.flatMap((r) => (r.seriesId !== null ? [r.seriesId] : [])))];
   const meetingIds = rows.filter((r) => r.kind === "meeting").map((r) => r.id);
-  const [rsvpRows, guestRows, voteRows, roleRows, seriesRows, agendaRows] = await Promise.all([
+  const [rsvpRows, guestRows, voteRows, roleRows, seriesRows, agendaRows, declineRows, viewerRows] = await Promise.all([
     db.select().from(eventRsvps).where(inArray(eventRsvps.eventId, ids)),
     // first names only, in the order they confirmed: nothing that identifies a guest further
     db
-      .select({ eventId: eventGuestRsvps.eventId, name: eventGuestRsvps.name })
+      .select({ eventId: eventGuestRsvps.eventId, name: eventGuestRsvps.name, declined: eventGuestRsvps.declined, message: eventGuestRsvps.message })
       .from(eventGuestRsvps)
       .where(and(inArray(eventGuestRsvps.eventId, ids), isNotNull(eventGuestRsvps.confirmedAt)))
       .orderBy(asc(eventGuestRsvps.confirmedAt)),
@@ -106,7 +113,20 @@ async function attachRelations(rows: EventRow[]): Promise<Event[]> {
     meetingIds.length > 0
       ? db.select().from(eventAgendaItems).where(inArray(eventAgendaItems.eventId, meetingIds)).orderBy(asc(eventAgendaItems.position))
       : Promise.resolve([]),
+    db.select().from(eventDeclines).where(inArray(eventDeclines.eventId, ids)).orderBy(asc(eventDeclines.createdAt)),
+    viewerId === undefined ? Promise.resolve([]) : db.select({ circleId: circleMembers.circleId }).from(circleMembers).where(eq(circleMembers.memberId, viewerId)),
   ]);
+  const own = viewerRows.map((m) => m.circleId);
+  const rowById = new Map(rows.map((r) => [r.id, r]));
+  const hostReads = (eventId: string) => {
+    const row = rowById.get(eventId);
+    return viewerId !== undefined && !!row && readsDeclineMessages({ ...row, hostCircleId: row.hostCircleId ?? undefined, kind: row.kind ?? undefined }, viewerId, own);
+  };
+  const withMessage = (message: string | null, readable: boolean) => (readable && message !== null ? { message } : {});
+  const declinesByEvent = groupBy(declineRows, (d) => d.eventId, (d): Decline => ({
+    memberId: d.memberId,
+    ...withMessage(d.message, d.memberId === viewerId || hostReads(d.eventId)),
+  }));
   const agendaByEvent = groupBy(agendaRows, (a) => a.eventId, (a): AgendaItem => ({
     category: a.category,
     title: a.title,
@@ -115,7 +135,12 @@ async function attachRelations(rows: EventRow[]): Promise<Event[]> {
   const seriesById = new Map(seriesRows.map((s) => [s.id, s]));
   const roleMemberRows = roleRows.length > 0 ? await db.select().from(roleMembers).where(inArray(roleMembers.roleId, roleRows.map((r) => r.id))) : [];
   const rsvpsByEvent = groupBy(rsvpRows, (r) => r.eventId, (r) => r.memberId);
-  const guestsByEvent = groupBy(guestRows, (r) => r.eventId, (r) => r.name.trim().split(/\s+/)[0] ?? r.name);
+  const firstName = (name: string) => name.trim().split(/\s+/)[0] ?? name;
+  const guestsByEvent = groupBy(guestRows.filter((g) => !g.declined), (r) => r.eventId, (r) => firstName(r.name));
+  const guestDeclinesByEvent = groupBy(guestRows.filter((g) => g.declined), (r) => r.eventId, (r): GuestDecline => ({
+    name: firstName(r.name),
+    ...withMessage(r.message, hostReads(r.eventId)),
+  }));
   const votesByEvent = groupBy(voteRows, (r) => r.eventId, (r) => r.memberId);
   const membersByRole = groupBy(roleMemberRows, (r) => r.roleId, (r) => r.memberId);
   const rolesByEvent = new Map<string, Role[]>();
@@ -142,7 +167,9 @@ async function attachRelations(rows: EventRow[]): Promise<Event[]> {
       row.seriesId !== null ? seriesById.get(row.seriesId) : undefined,
       // every meeting has an agenda, even an empty one
       row.kind === "meeting" ? agendaByEvent.get(row.id) || [] : undefined,
-      guestsByEvent.get(row.id)
+      guestsByEvent.get(row.id),
+      declinesByEvent.get(row.id),
+      guestDeclinesByEvent.get(row.id)
     )
   );
 }
@@ -197,7 +224,7 @@ export async function getEventsForMember(memberId: number): Promise<Event[]> {
         and(isNull(events.approvedAt), or(anyOf(events.hostCircleId, v.own), and(isNull(events.hostCircleId), anyOf(events.circleId, v.own))))
       )
     );
-  return attachRelations(rows);
+  return attachRelations(rows, memberId);
 }
 
 // one event, as the app shapes it, whoever's asking — for the DAL's own use
@@ -208,9 +235,9 @@ export async function getEvent(id: string, tx: Tx | typeof db = db): Promise<Eve
   return full ?? null;
 }
 
-async function loadFull(id: string): Promise<Event> {
+async function loadFull(id: string, viewerId?: number): Promise<Event> {
   const [row] = await db.select().from(events).where(eq(events.id, id));
-  const [full] = row ? await attachRelations([row]) : [];
+  const [full] = row ? await attachRelations([row], viewerId) : [];
   if (!full) throw new EventError("That event doesn't exist.");
   return full;
 }
@@ -228,7 +255,7 @@ async function loadVisible(memberId: number, id: string): Promise<EventRow> {
 export async function getVisibleEvent(memberId: number, id: string): Promise<Event | null> {
   const [row] = await db.select().from(events).where(eq(events.id, id));
   if (!row || !canSee(row, await viewerCircles(memberId))) return null;
-  const [full] = await attachRelations([row]);
+  const [full] = await attachRelations([row], memberId);
   return full ?? null;
 }
 
@@ -469,7 +496,7 @@ export async function createEvent(memberId: number, draft: EventDraft): Promise<
     await writeEvent(tx, { ...first, repeat: toRepeat(series) }, { notifyMembers: true });
     await extendSeries(tx, series);
   });
-  return { events: await loadSeries(seriesId) };
+  return { events: await loadSeries(seriesId, memberId) };
 }
 
 /* A meeting or a circle-hosted event: saved unapproved, and proposed to the
@@ -492,7 +519,7 @@ async function createConsentEvent(memberId: number, template: Template, first: E
     await writeEvent(tx, event);
     return openEventProposal(tx, memberId, event);
   });
-  return { events: seriesId ? await loadSeries(seriesId) : [await loadFull(first.id)], proposalId };
+  return { events: seriesId ? await loadSeries(seriesId, memberId) : [await loadFull(first.id, memberId)], proposalId };
 }
 
 /* A meeting's or circle-hosted event's approval, when its consent proposal
@@ -607,8 +634,8 @@ export async function extendEventSeries(now: Date = new Date()): Promise<number>
 }
 
 // every date of a series still in the database, soonest first
-async function loadSeries(seriesId: string): Promise<Event[]> {
-  return attachRelations(await db.select().from(events).where(eq(events.seriesId, seriesId)).orderBy(asc(events.date)));
+async function loadSeries(seriesId: string, viewerId?: number): Promise<Event[]> {
+  return attachRelations(await db.select().from(events).where(eq(events.seriesId, seriesId)).orderBy(asc(events.date)), viewerId);
 }
 
 /* Edit an event's own details — organizer only. Deliberately can't change its
@@ -715,22 +742,53 @@ export async function updateEventDetails(memberId: number, id: string, details: 
     }
     return ids;
   });
-  const saved = await attachRelations(await db.select().from(events).where(inArray(events.id, targets)));
+  const saved = await attachRelations(await db.select().from(events).where(inArray(events.id, targets)), memberId);
   return targets.flatMap((t) => saved.filter((e) => e.id === t));
 }
 
-// RSVP to (or leave) a plain event — not a meeting (those attend by voting)
-// or a slotted event (those attend by taking a slot)
-export async function setRsvp(memberId: number, id: string, going: boolean): Promise<Event> {
+// an event the member can answer for themself: one they can see that's live,
+// not over and has plain RSVPs (a slotted one is attended by taking a slot)
+async function loadAnswerable(memberId: number, id: string): Promise<void> {
   const row = await loadVisible(memberId, id);
   assertNotCancelled(row);
   assertNotOver(row);
   assertLive(row);
   const [slot] = await db.select({ id: roles.id }).from(roles).where(eq(roles.eventId, id)).limit(1);
   if (slot) throw new EventError("This event uses signup roles — take a role instead.");
-  if (going) await db.insert(eventRsvps).values({ eventId: id, memberId }).onConflictDoNothing();
-  else await db.delete(eventRsvps).where(and(eq(eventRsvps.eventId, id), eq(eventRsvps.memberId, memberId)));
-  return loadFull(id);
+}
+
+// say you're going (not a meeting's consent, which marks it by itself), or
+// with `going` false, take back whichever answer you gave
+export async function setRsvp(memberId: number, id: string, going: boolean): Promise<Event> {
+  await loadAnswerable(memberId, id);
+  await db.transaction(async (tx) => {
+    // one answer at a time, even for two taps landing together
+    await tx.select({ id: events.id }).from(events).where(eq(events.id, id)).for("update");
+    await tx.delete(eventDeclines).where(and(eq(eventDeclines.eventId, id), eq(eventDeclines.memberId, memberId)));
+    if (going) await tx.insert(eventRsvps).values({ eventId: id, memberId }).onConflictDoNothing();
+    else await tx.delete(eventRsvps).where(and(eq(eventRsvps.eventId, id), eq(eventRsvps.memberId, memberId)));
+  });
+  return loadFull(id, memberId);
+}
+
+// say you can't go, with an optional note for the host; said again, it
+// changes the note. No one is notified.
+export async function declineEvent(memberId: number, id: string, message?: string): Promise<Event> {
+  const problem = validateDeclineMessage(message);
+  if (problem) throw new EventError(problem);
+  await loadAnswerable(memberId, id);
+  const note = cleanDeclineMessage(message);
+  await db.transaction(async (tx) => {
+    await tx.select({ id: events.id }).from(events).where(eq(events.id, id)).for("update");
+    const [present] = await tx.select({ id: meetingAttendance.memberId }).from(meetingAttendance).where(and(eq(meetingAttendance.eventId, id), eq(meetingAttendance.memberId, memberId)));
+    if (present) throw new EventError("You're marked present at this meeting.");
+    await tx.delete(eventRsvps).where(and(eq(eventRsvps.eventId, id), eq(eventRsvps.memberId, memberId)));
+    await tx
+      .insert(eventDeclines)
+      .values({ eventId: id, memberId, message: note })
+      .onConflictDoUpdate({ target: [eventDeclines.eventId, eventDeclines.memberId], set: { message: note } });
+  });
+  return loadFull(id, memberId);
 }
 
 // take a slot (leaving any other one — a person holds one at a time, and a
@@ -760,8 +818,10 @@ export async function toggleRoleSlot(memberId: number, id: string, key: string):
       await tx.delete(roleMembers).where(and(inArray(roleMembers.roleId, held.map((h) => h.roleId)), eq(roleMembers.memberId, memberId)));
     }
     await tx.insert(roleMembers).values({ roleId: target.id, memberId });
+    // left from before the event had roles: signing up takes it back
+    await tx.delete(eventDeclines).where(and(eq(eventDeclines.eventId, id), eq(eventDeclines.memberId, memberId)));
   });
-  return loadFull(id);
+  return loadFull(id, memberId);
 }
 
 /* Cancel an event, as its organizer. What happens depends on whether anyone
@@ -829,7 +889,7 @@ export async function cancelEvent(memberId: number, id: string, scope: SeriesSco
       .where(eq(eventSeries.id, series.id));
     return deleted;
   });
-  return { deletedIds, events: seriesId !== null ? await loadSeries(seriesId) : deletedIds.includes(id) ? [] : [await loadFull(id)] };
+  return { deletedIds, events: seriesId !== null ? await loadSeries(seriesId, memberId) : deletedIds.includes(id) ? [] : [await loadFull(id, memberId)] };
 }
 
 /* Everyone going to an event other than its organizer: its RSVPs (a meeting's

@@ -175,6 +175,17 @@ export interface EventKindMeta {
   label: string;
 }
 
+export interface Decline {
+  memberId: number;
+  message?: string;
+}
+
+// a guest who can't go: a first name, as for one who can
+export interface GuestDecline {
+  name: string;
+  message?: string;
+}
+
 // every event belongs to exactly one circle, which decides who can see it (and
 // who would be notified of it), and is always organized by the member who
 // created it (`organizerId`) — the only one who can edit it. It's hosted either
@@ -219,6 +230,11 @@ export interface Event {
   // first names of guests who RSVPed from a share link (no account, so no id,
   // photo or profile); absent when there are none
   guests?: string[];
+  // members, and guests, who've said they can't go. Everyone who sees the
+  // event sees who; a message is only sent to its author and to the host
+  // (lib/db/events.ts)
+  declines?: Decline[];
+  guestDeclines?: GuestDecline[];
   roles?: Role[];
   votes?: number[];
   // a meeting's agenda, in order; a meeting has this instead of a description
