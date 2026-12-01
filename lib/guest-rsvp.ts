@@ -2,7 +2,7 @@
 
 import { cookies } from "next/headers";
 import { after } from "next/server";
-import { cancelGuestRsvp, confirmGuestRsvp, GUEST_CODE_MINUTES, GuestRsvpError, renewGuestCode, startGuestRsvp, stopGuestEmails } from "@/lib/db/guest-rsvps";
+import { cancelGuestRsvp, confirmGuestRsvp, GUEST_CODE_MINUTES, GuestRsvpError, renewGuestCode, setGuestAnswer, startGuestRsvp, stopGuestEmails, type GuestAnswer } from "@/lib/db/guest-rsvps";
 import { takeAllowance } from "@/lib/code-allowance";
 import { sendEmail } from "@/lib/email";
 import { guestRsvpCodeEmail } from "@/lib/email/templates.util";
@@ -20,9 +20,9 @@ type Result<T = object> = ({ ok: true } & T) | { ok: false; error: string };
 
 const devCode = (code: string) => (process.env.NODE_ENV === "production" ? {} : { code });
 
-async function sendCode(to: string, code: string, eventTitle: string): Promise<string | null> {
+async function sendCode(to: string, code: string, eventTitle: string, declined: boolean): Promise<string | null> {
   try {
-    await sendEmail({ to, ...guestRsvpCodeEmail(code, GUEST_CODE_MINUTES, eventTitle) });
+    await sendEmail({ to, ...guestRsvpCodeEmail(code, GUEST_CODE_MINUTES, eventTitle, declined) });
     return null;
   } catch (err) {
     console.error("Couldn't send an RSVP code:", err);
@@ -36,14 +36,14 @@ function failure(err: unknown, what: string): { ok: false; error: string } {
   return { ok: false, error: "Something went wrong — try again in a moment." };
 }
 
-export async function startGuestRsvpAction(token: string, name: string, email: string): Promise<Result<{ id: string; code?: string }>> {
+export async function startGuestRsvpAction(token: string, name: string, email: string, answer: GuestAnswer): Promise<Result<{ id: string; code?: string }>> {
   try {
     // a mistyped form doesn't spend the allowance
     const problem = validateGuest(name, email);
     if (problem) return { ok: false, error: problem };
     await takeAllowance();
-    const started = await startGuestRsvp(token, name, email);
-    const failed = await sendCode(started.email, started.code, started.eventTitle);
+    const started = await startGuestRsvp(token, name, email, answer);
+    const failed = await sendCode(started.email, started.code, started.eventTitle, started.declined);
     return failed ? { ok: false, error: failed } : { ok: true, id: started.id, ...devCode(started.code) };
   } catch (err) {
     return failure(err, "start a guest RSVP");
@@ -54,7 +54,7 @@ export async function resendGuestRsvpCodeAction(id: string): Promise<Result<{ co
   try {
     await takeAllowance();
     const renewed = await renewGuestCode(id);
-    const failed = await sendCode(renewed.email, renewed.code, renewed.eventTitle);
+    const failed = await sendCode(renewed.email, renewed.code, renewed.eventTitle, renewed.declined);
     return failed ? { ok: false, error: failed } : { ok: true, ...devCode(renewed.code) };
   } catch (err) {
     return failure(err, "resend a guest RSVP code");
@@ -72,6 +72,19 @@ export async function confirmGuestRsvpAction(id: string, code: string): Promise<
     return { ok: true };
   } catch (err) {
     return failure(err, "confirm a guest RSVP");
+  }
+}
+
+// changing the answer of an RSVP this browser holds the id of
+export async function setGuestAnswerAction(token: string, id: string, answer: GuestAnswer): Promise<Result> {
+  try {
+    const jar = await cookies();
+    if (!guestIdsFrom(jar.get(GUEST_COOKIE)?.value).includes(id)) return { ok: false, error: "That RSVP isn't from this browser." };
+    await setGuestAnswer(token, id, answer);
+    after(() => deliverEventNotifications());
+    return { ok: true };
+  } catch (err) {
+    return failure(err, "change a guest RSVP");
   }
 }
 

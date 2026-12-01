@@ -31,6 +31,7 @@ export { LinkRow } from "./link-row";
 export { Badge } from "./badge";
 export { RingIcon } from "./ring-icon";
 export { RichSelect, type RichOption } from "./rich-select";
+export { DropdownMenu, type MenuItem } from "./dropdown-menu";
 export { TopBarMenu, MenuIconFace, type TopBarMenuItem } from "./top-bar-menu";
 export { MenuRow } from "./menu-row";
 export { InstallStepsModal } from "./install-steps-modal";

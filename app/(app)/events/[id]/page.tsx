@@ -9,7 +9,7 @@ import { useAppNav } from "@/lib/hooks";
 function EventDetail() {
   const { id } = useParams<{ id: string }>();
   const {
-    events, rsvpState, toggleRsvp,
+    events, rsvpState, setRsvp, declineEvent,
     toggleRoleSlot, profile,
   } = useAppState();
   const nav = useAppNav();
@@ -22,7 +22,8 @@ function EventDetail() {
       event={event}
       profile={profile}
       rsvpState={rsvpState}
-      toggleRsvp={toggleRsvp}
+      setRsvp={setRsvp}
+      declineEvent={declineEvent}
       onOpenMember={nav.openMember}
       onOpenCircle={(c) => nav.openCircle(c)}
       onToggleRoleSlot={toggleRoleSlot}

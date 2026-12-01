@@ -27,6 +27,7 @@ test("a member creates an event and a neighbor RSVPs to it", async ({ browser })
   // an RSVP shows at once and is saved after, so wait for the save before reloading
   const saved = other.waitForResponse((r) => r.request().method() === "POST");
   await other.getByRole("button", { name: "RSVP" }).click();
+  await other.getByRole("menuitem", { name: "Going" }).click();
   await saved;
   await expect(other.getByRole("button", { name: /Going/ })).toBeVisible();
   await other.reload();

@@ -366,6 +366,20 @@ export const eventRsvps = pgTable(
   (t) => [primaryKey({ columns: [t.eventId, t.memberId] })]
 );
 
+/* A member saying they can't go, with an optional note for the host. Never at
+   the same time as an event_rsvps row for the same event: answering one way
+   removes the other (lib/db/events.ts). */
+export const eventDeclines = pgTable(
+  "event_declines",
+  {
+    eventId: text("event_id").notNull().references(() => events.id, { onDelete: "cascade" }),
+    memberId: integer("member_id").notNull().references(() => members.id, { onDelete: "cascade" }),
+    message: text("message"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.eventId, t.memberId] })]
+);
+
 // a meeting's votes toward quorum, or a circle-hosted event's approvals
 export const eventVotes = pgTable(
   "event_votes",
@@ -790,8 +804,8 @@ export const eventShareLinks = pgTable(
   (t) => [uniqueIndex("event_share_links_live").on(t.eventId, t.memberId).where(sql`${t.revokedAt} is null`)]
 );
 
-/* Someone without an account saying they're going to an event, from its share
-   link (see lib/db/guest-rsvps.ts). Not a member and not a login: just a name
+/* Someone without an account saying they're going to an event, or that they
+   can't, from its share link (see lib/db/guest-rsvps.ts). Not a member and not a login: just a name
    and an email address, proved theirs by the code emailed to them. A row stays
    unconfirmed (and isn't shown to anyone) until that code is entered. It goes
    with its event; the member who shared the link is kept for the application
@@ -810,6 +824,13 @@ export const eventGuestRsvps = pgTable(
     // when the last code went out, for the one-a-minute limit
     codeSentAt: timestamp("code_sent_at", { withTimezone: true }).notNull().defaultNow(),
     confirmedAt: timestamp("confirmed_at", { withTimezone: true }),
+    // they can't go, with an optional note for the host
+    declined: boolean("declined").notNull().default(false),
+    message: text("message"),
+    // the answer asked for with the latest code, applied once it's entered, so
+    // that knowing someone's address isn't enough to change theirs
+    pendingDeclined: boolean("pending_declined"),
+    pendingMessage: text("pending_message"),
     // when they asked, from an email's link, to hear no more about the event;
     // they stay on the list
     emailsOffAt: timestamp("emails_off_at", { withTimezone: true }),

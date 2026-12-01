@@ -34,7 +34,8 @@ interface EventPageProps {
   event: Event;
   profile: Profile;
   rsvpState: Record<string, boolean>;
-  toggleRsvp: (eventId: string) => void;
+  setRsvp: (eventId: string, going: boolean) => void;
+  declineEvent: (eventId: string, message: string) => Promise<{ ok: true } | { ok: false; error: string }>;
   onOpenMember: (m: Member) => void;
   onOpenCircle: (c: Circle) => void;
   onToggleRoleSlot: (eventId: string, roleKey: string) => void;
@@ -46,7 +47,7 @@ interface EventPageProps {
    lib/roles.util rather than taking a dozen precomputed booleans as props).
    This shell only owns cross-cutting app state (RSVP toggles) and the
    top-level "which panel applies to this event kind" decisions. */
-export function EventPage({ event: e, profile, rsvpState, toggleRsvp, onOpenMember, onOpenCircle, onToggleRoleSlot }: EventPageProps) {
+export function EventPage({ event: e, profile, rsvpState, setRsvp, declineEvent, onOpenMember, onOpenCircle, onToggleRoleSlot }: EventPageProps) {
   // no calendar copy of an event that's already over
   const ended = useEventEnded(e);
   // a meeting or circle-hosted event its circle is still deciding: its proposal
@@ -125,10 +126,15 @@ export function EventPage({ event: e, profile, rsvpState, toggleRsvp, onOpenMemb
             <HostRsvpRow
               event={e}
               going={rsvpState[e.id]}
+              viewerId={profile.id}
               attendeeCount={e.rsvps.length + (e.guests?.length ?? 0) + (session?.guests.length ?? 0)}
               onOpenCircle={onOpenCircle}
               onOpenMember={onOpenMember}
-              onToggleRsvp={() => toggleRsvp(e.id)}
+              onRsvp={(going) => setRsvp(e.id, going)}
+              onDecline={async (message) => {
+                const result = await declineEvent(e.id, message);
+                return result.ok ? null : result.error;
+              }}
             />
           </div>
           <div className="order-4 empty:hidden">

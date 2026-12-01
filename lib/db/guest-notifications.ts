@@ -7,7 +7,7 @@ import type { EventChange, GuestNoticeKind } from "@/lib/types";
 
 /* The emails a guest is owed about the event they RSVPed to from a share link
    (lib/db/guest-rsvps.ts): that they're going, and later that it moved or was
-   cancelled. Queued in the transaction that earns each, claimed and retried
+   cancelled. One who can't go is owed none. Queued in the transaction that earns each, claimed and retried
    like the member queues in lib/db/notifications.ts, and sent by
    lib/notify.ts. Email only. Only confirmed guests are told. */
 
@@ -15,14 +15,14 @@ const MAX_ATTEMPTS = 5;
 const RETRY_AFTER = sql`interval '5 minutes'`;
 
 const confirmedGuests = (tx: Tx, eventId: string) =>
-  tx.select({ id: eventGuestRsvps.id }).from(eventGuestRsvps).where(and(eq(eventGuestRsvps.eventId, eventId), isNotNull(eventGuestRsvps.confirmedAt)));
+  tx.select({ id: eventGuestRsvps.id }).from(eventGuestRsvps).where(and(eq(eventGuestRsvps.eventId, eventId), isNotNull(eventGuestRsvps.confirmedAt), eq(eventGuestRsvps.declined, false)));
 
 // those who haven't asked to stop hearing about it
 const mailableGuestIds = (tx: Tx, eventId: string) =>
   tx
     .select({ id: eventGuestRsvps.id })
     .from(eventGuestRsvps)
-    .where(and(eq(eventGuestRsvps.eventId, eventId), isNotNull(eventGuestRsvps.confirmedAt), isNull(eventGuestRsvps.emailsOffAt)));
+    .where(and(eq(eventGuestRsvps.eventId, eventId), isNotNull(eventGuestRsvps.confirmedAt), eq(eventGuestRsvps.declined, false), isNull(eventGuestRsvps.emailsOffAt)));
 
 // how many have said they're going, emails or not: an event with any is
 // cancelled, not deleted
@@ -131,7 +131,7 @@ export async function claimGuestNotifications(limit: number): Promise<PendingGue
       .leftJoin(hostCircle, eq(hostCircle.id, events.hostCircleId))
       .leftJoin(eventSeries, eq(eventSeries.id, events.seriesId))
       .leftJoin(eventShareLinks, and(eq(eventShareLinks.eventId, events.id), eq(eventShareLinks.memberId, eventGuestRsvps.invitedBy), isNull(eventShareLinks.revokedAt)))
-      .where(and(isDue, isNotNull(eventGuestRsvps.confirmedAt)));
+      .where(and(isDue, isNotNull(eventGuestRsvps.confirmedAt), eq(eventGuestRsvps.declined, false)));
     return rows.map(({ frequency, startsOn, until, change, hostCircleName, ...r }) => {
       return {
         ...r,

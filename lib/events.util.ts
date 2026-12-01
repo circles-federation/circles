@@ -1,7 +1,7 @@
 import { validateAgenda } from "./agenda.util";
 import { isCalendarDay, isPastEvent } from "./format.util";
 import { REPEAT_FREQUENCIES, localDay } from "./recurrence.util";
-import type { AgendaItem, Event, EventKindKey, NotificationKind, ReminderHours, RepeatFrequency } from "./types";
+import type { Decline, AgendaItem, Event, EventKindKey, NotificationKind, ReminderHours, RepeatFrequency } from "./types";
 
 /* What a person submits to create an event, and the checks on it — shared by
    the event form (instant feedback) and lib/db/events.ts (the authoritative
@@ -245,6 +245,23 @@ export function validateEventDraft(d: EventDraft, { creating = false, now = new 
 // its slot holders — who's told if it's cancelled (see cancelEvent)
 export function attendeeIds(e: Event): number[] {
   return [...new Set([...e.rsvps, ...(e.roles ?? []).flatMap((r) => r.members)])];
+}
+
+// the note someone may leave for the host when they can't go
+export const DECLINE_MESSAGE_MAX = 280;
+
+// as it's stored: trimmed, and nothing at all rather than an empty string
+export function cleanDeclineMessage(message: string | undefined): string | null {
+  return message?.trim() || null;
+}
+
+// shared by the dialogs (instant feedback) and the server (the real check)
+export function validateDeclineMessage(message: string | undefined): string | null {
+  return (cleanDeclineMessage(message)?.length ?? 0) > DECLINE_MESSAGE_MAX ? `Keep your message under ${DECLINE_MESSAGE_MAX} characters.` : null;
+}
+
+export function declineOf(e: Event, memberId: number): Decline | undefined {
+  return e.declines?.find((d) => d.memberId === memberId);
 }
 
 export function isAttending(e: Event, memberId: number): boolean {

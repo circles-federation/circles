@@ -879,8 +879,9 @@ export function applicationCodeEmail(code: string, minutes: number): Body {
 }
 
 // confirms a guest's email is really theirs, before their name joins an event's list
-export function guestRsvpCodeEmail(code: string, minutes: number, eventTitle: string): Body {
-  const expiry = `Enter it on the event page to RSVP to ${eventTitle}. It expires in ${minutes} minutes.`;
+export function guestRsvpCodeEmail(code: string, minutes: number, eventTitle: string, declined = false): Body {
+  const purpose = declined ? `say you can't go to ${eventTitle}` : `RSVP to ${eventTitle}`;
+  const expiry = `Enter it on the event page to ${purpose}. It expires in ${minutes} minutes.`;
   const ignore = `If you didn't ask to RSVP, you can ignore this email — nothing happens without this code.`;
   return {
     subject: `Confirm your RSVP to ${eventTitle}`,

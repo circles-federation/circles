@@ -209,7 +209,7 @@ describe("a guest's RSVP", () => {
     const s = await startGuestRsvp(token, "Ona Park", "ona@example.test");
     expect(await findGuestRsvp([s.id], e.id)).toBeNull();
     await confirmGuestRsvp(s.id, s.code);
-    expect(await findGuestRsvp([s.id], e.id)).toEqual({ id: s.id, name: "Ona Park" });
+    expect(await findGuestRsvp([s.id], e.id)).toMatchObject({ id: s.id, name: "Ona Park" });
     expect(await findGuestRsvp(["someone-else"], e.id)).toBeNull();
     expect(await getVerifiedGuest([], s.id)).toBeNull();
     expect(await getVerifiedGuest([s.id], s.id)).toMatchObject({ email: "ona@example.test", invitedBy: 1 });

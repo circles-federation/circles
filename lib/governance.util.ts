@@ -82,6 +82,14 @@ export function hostingCircleId(e: Event): string | undefined {
   return e.hostCircleId ?? (isMeeting(e) ? e.circleId : undefined);
 }
 
+// who reads the note someone leaves when they can't go: its host, meaning
+// every member of the circle that holds it, or else its organizer. Its author
+// always reads their own (lib/db/events.ts)
+export function readsDeclineMessages(e: Pick<Event, "hostCircleId" | "kind" | "circleId" | "organizerId">, memberId: number, ownCircles: string[]): boolean {
+  const circleId = e.hostCircleId ?? (e.kind === "meeting" ? e.circleId : undefined);
+  return circleId ? ownCircles.includes(circleId) : e.organizerId === memberId;
+}
+
 export function eventNoun(e: Event): "meeting" | "event" {
   return isMeeting(e) ? "meeting" : "event";
 }

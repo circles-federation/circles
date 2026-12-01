@@ -10,6 +10,7 @@ import {
   deleteResourceAction as dbDeleteResource,
   loadAppStateAction as dbLoadAppState,
   setRsvpAction as dbSetRsvp,
+  declineEventAction as dbDeclineEvent,
   toggleRoleSlotAction as dbToggleRoleSlot,
   createProposalAction as dbCreateProposal,
   respondToProposalAction as dbRespondToProposal,
@@ -76,7 +77,10 @@ export interface AppStateValue {
   pendingReviews: number | null;
   rsvpState: Record<string, boolean>;
   profile: Profile;
-  toggleRsvp(eventId: string): void;
+  // going, or with false, taking back whichever answer was given
+  setRsvp(eventId: string, going: boolean): void;
+  // can't go, with an optional note for the host
+  declineEvent(eventId: string, message: string): Promise<MutationResult>;
   toggleRoleSlot(eventId: string, roleKey: string): void;
   // proposalId: a group's event, proposed to it rather than created outright
   createEvent(draft: EventDraft): Promise<{ ok: true; event: Event; proposalId?: string } | { ok: false; error: string }>;
@@ -339,32 +343,41 @@ export function AppStateProvider({ children, currentUserId, initialEvents, initi
     showToast({ tone: "error", title: "Couldn't save that", message: result.error });
   }
 
-  function toggleRsvp(eventId: string) {
+  function setRsvp(eventId: string, going: boolean) {
     const event = events.find((e) => e.id === eventId);
     if (!event) return;
     const wasGoing = !!rsvpState[eventId];
-    const willGo = !wasGoing;
-    setRsvpState((prev) => {
-      const next = { ...prev, [eventId]: willGo };
-      if (!willGo) delete next[eventId];
-      return next;
-    });
-    // keep the event's rsvp list in sync immutably so counts & rosters agree
+    const mark = (value: boolean) =>
+      setRsvpState((prev) => {
+        const next = { ...prev, [eventId]: value };
+        if (!value) delete next[eventId];
+        return next;
+      });
+    mark(going);
+    // keep the event's own lists in sync immutably so counts & rosters agree
     // across views. Computed from `events` (already in scope) rather than
     // inside a setEvents updater — a value a functional updater assigns isn't
     // available synchronously afterward (React doesn't run it inline).
-    const has = event.rsvps.includes(currentUserId);
-    const nextRsvps =
-      willGo && !has ? [...event.rsvps, currentUserId] : !willGo && has ? event.rsvps.filter((id) => id !== currentUserId) : event.rsvps;
-    setEvents((prev) => prev.map((e) => (e.id === eventId ? { ...e, rsvps: nextRsvps } : e)));
-    void syncEvent(eventId, () => dbSetRsvp(eventId, willGo), () => {
-      setRsvpState((prev) => {
-        const next = { ...prev, [eventId]: wasGoing };
-        if (!wasGoing) delete next[eventId];
-        return next;
-      });
+    const others = event.rsvps.filter((id) => id !== currentUserId);
+    const next: Event = {
+      ...event,
+      rsvps: !going ? others : event.rsvps.includes(currentUserId) ? event.rsvps : [...event.rsvps, currentUserId],
+      declines: event.declines?.filter((d) => d.memberId !== currentUserId),
+    };
+    setEvents((prev) => prev.map((e) => (e.id === eventId ? next : e)));
+    void syncEvent(eventId, () => dbSetRsvp(eventId, going), () => {
+      mark(wasGoing);
       setEvents((prev) => prev.map((e) => (e.id === eventId ? event : e)));
     });
+  }
+
+  // await-then-update: there's a note to keep if the server refuses
+  async function declineEvent(eventId: string, message: string): Promise<MutationResult> {
+    const result = await dbDeclineEvent(eventId, message).catch(() => ({ ok: false as const, error: "Couldn't reach the server — try again." }));
+    if (!result.ok) return result;
+    setEvents((prev) => prev.map((e) => (e.id === eventId ? result.value : e)));
+    setRsvpState((prev) => Object.fromEntries(Object.entries(prev).filter(([id]) => id !== eventId)));
+    return { ok: true };
   }
 
   // join or leave a specific role slot on a slotted event (e.g. shift lead).
@@ -434,7 +447,7 @@ export function AppStateProvider({ children, currentUserId, initialEvents, initi
 
   // save edits to an event's own details (title/date/location/slots/etc.) from
   // the edit-event form — organizer only, enforced by the server; the circle,
-  // kind and rsvps aren't editable here (toggleRsvp owns those)
+  // kind and rsvps aren't editable here (setRsvp owns those)
   // `scope` is for a date of a repeating event: that one, or every date from it on
   async function updateEventDetails(id: string, details: EventDetails, scope: SeriesScope = "one"): Promise<MutationResult> {
     const result = await dbUpdateEventDetails(id, details, scope);
@@ -823,7 +836,8 @@ export function AppStateProvider({ children, currentUserId, initialEvents, initi
         leaveCircle: tracked(leaveCircle),
         deleteInvitation: tracked(deleteInvitation),
         reviewDecided: tracked(() => setPendingReviews((n) => (n === null ? n : Math.max(0, n - 1)))),
-        toggleRsvp: tracked(toggleRsvp),
+        setRsvp: tracked(setRsvp),
+        declineEvent: tracked(declineEvent),
         toggleRoleSlot: tracked(toggleRoleSlot),
         createEvent: tracked(createEvent),
         updateEventDetails: tracked(updateEventDetails),
