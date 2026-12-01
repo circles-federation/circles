@@ -1,5 +1,5 @@
-import { isBuiltinRole, validateCircleRoles, circleHasRoles } from "./circle-roles.util";
-import { answerIsStale, circleFederation, pendingFederationCircles } from "./federation.util";
+import { isBuiltinRole, validateCircleRoles, circleHasRoles, delegateOf } from "./circle-roles.util";
+import { circleFederation, pendingFederationCircles } from "./federation.util";
 import { CIRCLE_AIM_MAX, CIRCLE_FEATURES, circleHasPage, cleanFeatures, featuresOf, isGroup, CIRCLE_DOMAIN_MAX, CIRCLE_NAME_MAX, CIRCLE_TAGLINE_MAX, CIRCLE_TYPE_LABEL, MAX_CIRCLE_AIMS, circleCanHaveCircles, circleCanHaveInbox, indexCircles, startedInside, circleNeighborhood, parentCircleOptions, type CirclesById, type NewCircleInput } from "./circles.util";
 import { AGENDA_CATEGORY } from "./agenda.util";
 import { fmtEventWhen } from "./format.util";
@@ -124,7 +124,7 @@ export function checkChanges(circle: Circle, changes: ProposalChanges, circles: 
   }
   if (changes.roles !== undefined) {
     if (!circleHasRoles(circle)) return problem("roles", "This circle doesn't have roles.");
-    const message = validateCircleRoles(changes.roles, circle.members, changes.type ?? circle.type, federation !== null);
+    const message = validateCircleRoles(changes.roles, circle.members, changes.type ?? circle.type, federation !== null, delegateOf(circle));
     if (message) return problem("roles", message);
   }
   return null;
@@ -341,11 +341,10 @@ export function openProposalsFor(proposals: CircleProposal[], circleId: string):
 }
 
 /* open and still waiting on this member's answer (not its proposer's, who
-   consented by proposing it). A federation's waits only on circles that
-   haven't consented, and again once a delegate is named after they answered. */
+   consented by proposing it). A federation's waits only while a circle of
+   theirs has yet to consent. */
 export function awaitingResponse(p: CircleProposal, memberId: number, byId: Record<string, Pick<Circle, "members">>): boolean {
   if (p.status !== "open" || p.proposerId === memberId) return false;
-  if (p.kind !== "coordinating_circle") return !responseOf(p, memberId);
-  if (pendingFederationCircles(p, memberId, byId).length === 0) return false;
-  return !responseOf(p, memberId) || answerIsStale(p, memberId, byId);
+  if (p.kind === "coordinating_circle" && pendingFederationCircles(p, memberId, byId).length === 0) return false;
+  return !responseOf(p, memberId);
 }

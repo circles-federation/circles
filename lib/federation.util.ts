@@ -1,21 +1,19 @@
+import { DELEGATE } from "./circle-roles.util";
 import { CIRCLE_NAME_MAX, CIRCLE_TAGLINE_MAX, indexCircles, isCircleMember, parentCircleOptions, type CirclesById } from "./circles.util";
-import type { Circle, CircleProposal, CircleType, ConsentResponse, DeciderStage, NomineeStatus, ProposalDecider, ProposalLine } from "./types";
+import type { Circle, CircleProposal, CircleType, ConsentResponse, DeciderStage, ProposalDecider, ProposalLine } from "./types";
 
 /* Collectives and co-ops can federate: their members propose a new coordinating
    circle, a Federation, which becomes the parent of all of them. It sits where
    its proposer chooses (a neighborhood or the city), and its members are the
-   delegates of the circles inside it, so every circle in one has a Delegate.
-   The proposer's circle consents first; the others see the proposal only once
+   delegates of the circles inside it, which each chooses on its own Roles page
+   once the federation has formed; until all have, it decides nothing by
+   consent. The proposer's circle consents first; the others see the proposal only once
    it has (see circle_proposal_deciders in lib/db/schema.ts). Pure rules,
    shared by the form and lib/db/proposals.ts, the authoritative check. */
 
 export const FEDERATABLE_TYPES: readonly CircleType[] = ["collective", "cooperative"];
 export const MIN_FEDERATION_CIRCLES = 2;
 export const MAX_FEDERATION_CIRCLES = 20;
-// naming or objecting to a delegate gives the circles at least this long to answer
-export const NOMINEE_WINDOW_MS = 24 * 60 * 60 * 1000;
-export const NOMINEE_REASON_MAX = 1000;
-
 // where a circle is, which is all these rules need to know of it
 type Placed = Pick<Circle, "type" | "parentId">;
 
@@ -55,15 +53,13 @@ export interface NewFederationInput {
   tagline: string;
   // a neighborhood or the city
   parentId: string;
-  // the circle whose member proposes it, which decides first, and the delegate
-  // it sends to the federation
+  // the circle whose member proposes it, which decides first
   circleId: string;
-  delegateId?: number;
   // the other circles, who decide once it has
   joinIds: string[];
 }
 
-export type NewFederationField = "name" | "tagline" | "parentId" | "circleIds" | "delegateId";
+export type NewFederationField = "name" | "tagline" | "parentId" | "circleIds";
 
 const lower = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
 
@@ -88,8 +84,6 @@ export function checkNewFederation(input: NewFederationInput, proposerId: number
     if (refusal) return { field: "circleIds", message: `${c?.name ?? "A circle"}: ${lower(refusal)}.` };
   }
 
-  if (input.delegateId === undefined) return { field: "delegateId", message: `Choose ${own.name}'s delegate.` };
-  if (!isCircleMember(own, input.delegateId)) return { field: "delegateId", message: `Its delegate has to be a member of ${own.name}.` };
   if (!parentCircleOptions(circles).some((c) => c.id === input.parentId)) return { field: "parentId", message: "Choose where the federation sits." };
   return null;
 }
@@ -104,14 +98,13 @@ export function federationDeciders(input: Pick<NewFederationInput, "circleId" | 
 }
 
 // a federation as its proposal reads to the circles asked to consent to it
-export function describeNewFederation(input: Pick<NewFederationInput, "name" | "tagline">, names: { parent: string; circles: string[]; ownCircle: string; delegate: string }): ProposalLine[] {
+export function describeNewFederation(input: Pick<NewFederationInput, "name" | "tagline">, names: { parent: string; circles: string[] }): ProposalLine[] {
   return [
     { label: "Name", before: "", after: input.name.trim() },
     { label: "Type", before: "", after: "Federation" },
     ...(input.tagline.trim() ? [{ label: "Tagline", before: "", after: input.tagline.trim() }] : []),
     { label: "Where", before: "", after: names.parent },
     { label: "Circles", before: "", after: names.circles.join("; ") },
-    { label: `${names.ownCircle}'s delegate`, before: "", after: names.delegate },
   ];
 }
 
@@ -119,25 +112,14 @@ export function describeNewFederation(input: Pick<NewFederationInput, "name" | "
    Pure, so the rules can be read and tested apart from the database
    (lib/db/federations.ts loads this and applies what it says).
 
-   Stage 1 is the proposer's circle, whose delegate is part of the proposal, so
-   consenting to it is consenting to them. It passes once all its members have
-   consented, or when its window closes with no objection (an objection would
-   have ended the whole proposal). Then the others are released. Each of them
-   needs a delegate its members haven't objected to: it passes early once every
-   member has consented since the nominee was named (or is the proposer, who
-   consented by proposing), and otherwise when the window closes, if it has a
-   nominee. A circle with none by then can't take part, so the proposal lapses. */
+   Stage 1 is the proposer's circle. It passes once all its members have
+   consented (the proposer by proposing), or when its window closes with no
+   objection (an objection would have ended the whole proposal). Then the
+   others are released, and each passes the same way. */
 export interface FederationState {
   proposerId: number;
-  deciders: {
-    circleId: string;
-    stage: DeciderStage;
-    memberIds: number[];
-    passed: boolean;
-    // its current nominee, if open
-    nominee?: { status: NomineeStatus; createdAt: Date };
-  }[];
-  responses: { memberId: number; response: ConsentResponse; respondedAt: Date }[];
+  deciders: { circleId: string; stage: DeciderStage; memberIds: number[]; passed: boolean }[];
+  responses: { memberId: number; response: ConsentResponse }[];
 }
 
 export interface FederationStep {
@@ -145,33 +127,21 @@ export interface FederationStep {
   passed: string[];
   // the first stage has passed, so the rest are released
   release: boolean;
-  // a circle with no delegate at the deadline: the proposal can't go on
-  lapse: string | null;
   // every circle has passed
   done: boolean;
 }
 
 export function federationStep(state: FederationState, atDeadline: boolean): FederationStep {
-  const consented = (memberId: number, since?: Date) => {
-    if (memberId === state.proposerId) return true;
-    const r = state.responses.find((x) => x.memberId === memberId);
-    return !!r && r.response !== "object" && (!since || r.respondedAt >= since);
-  };
+  const consented = (memberId: number) => memberId === state.proposerId || state.responses.some((r) => r.memberId === memberId && r.response !== "object");
+  const ready = (d: FederationState["deciders"][number]) => atDeadline || d.memberIds.every(consented);
   const first = state.deciders.find((d) => d.stage === 1);
   if (first && !first.passed) {
-    const ready = atDeadline || first.memberIds.every((m) => consented(m));
-    return { passed: ready ? [first.circleId] : [], release: ready, lapse: null, done: false };
+    const passes = ready(first);
+    return { passed: passes ? [first.circleId] : [], release: passes, done: false };
   }
   const rest = state.deciders.filter((d) => d.stage === 2 && !d.passed);
-  const passed: string[] = [];
-  for (const d of rest) {
-    if (d.nominee?.status !== "open") {
-      if (atDeadline) return { passed: [], release: false, lapse: d.circleId, done: false };
-      continue;
-    }
-    if (atDeadline || d.memberIds.every((m) => consented(m, d.nominee!.createdAt))) passed.push(d.circleId);
-  }
-  return { passed, release: false, lapse: null, done: rest.every((d) => passed.includes(d.circleId)) };
+  const passed = rest.filter(ready).map((d) => d.circleId);
+  return { passed, release: false, done: passed.length === rest.length };
 }
 
 type Rosters = Record<string, Pick<Circle, "members">>;
@@ -182,10 +152,14 @@ export function pendingFederationCircles(p: Pick<CircleProposal, "deciders">, me
   return (p.deciders ?? []).filter((d) => d.releasedAt && !d.passedAt && byId[d.circleId]?.members.includes(memberId));
 }
 
-// whether a delegate was named after they answered, so their answer doesn't
-// yet count as consent to that delegate
-export function answerIsStale(p: Pick<CircleProposal, "deciders" | "responses">, memberId: number, byId: Rosters): boolean {
-  const mine = p.responses.find((r) => r.memberId === memberId);
-  if (!mine) return false;
-  return pendingFederationCircles(p, memberId, byId).some((d) => d.stage === 2 && d.nominees.some((n) => n.status === "open" && mine.respondedAt < n.createdAt));
+// the circles in a federation that have yet to choose their delegate
+export function circlesWithoutDelegate<T extends Pick<Circle, "parentId" | "roles">>(federation: Pick<Circle, "id" | "type">, circles: T[]): T[] {
+  if (federation.type !== "federation") return [];
+  return circles.filter((c) => c.parentId === federation.id && !c.roles?.some((r) => r.builtin && r.label === DELEGATE && r.memberId !== null));
+}
+
+// why a federation can't decide anything yet, naming who it's waiting for
+export function delegateWaitMessage(federation: string, waiting: string[]): string {
+  const names = waiting.length > 1 ? `${waiting.slice(0, -1).join(", ")} and ${waiting[waiting.length - 1]}` : (waiting[0] ?? "");
+  return `${federation} is waiting for a delegate from ${names}. It can't decide anything by consent until every circle has one.`;
 }

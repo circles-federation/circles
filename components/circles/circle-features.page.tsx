@@ -6,6 +6,7 @@ import { useBackHandler } from "@/components/providers/back-handler-provider";
 import { useTopBarAction } from "@/components/providers/top-bar-action-provider";
 import { ConfirmModal, PageContainer, SettingRow, SettingRows } from "@/components/shared";
 import { CIRCLE_FEATURES, cleanFeatures, featuresOf } from "@/lib/circles.util";
+import { useDelegateHold } from "@/lib/hooks";
 import { changedFields, checkChanges, hasChanges } from "@/lib/proposals.util";
 import type { Circle, CircleProposal, CircleFeature, ProposalChanges } from "@/lib/types";
 import { ConsentNotice, useConsentError } from "./consent-form";
@@ -29,7 +30,7 @@ export function CircleFeaturesPage({ circle: o, circles, memberId, openProposal,
   const { consentError, setConsentError, clearError, fieldError } = useConsentError();
   const [saving, setSaving] = useState(false);
   const [confirmingDiscard, setConfirmingDiscard] = useState(false);
-  const locked = !!openProposal;
+  const locked = useDelegateHold(o) !== null || !!openProposal;
   const proposed = changedFields(o, { features });
   const dirty = hasChanges(proposed);
 

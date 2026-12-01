@@ -7,6 +7,7 @@ import { useTopBarAction } from "@/components/providers/top-bar-action-provider"
 import { ConfirmModal, Input, Label, PageContainer, Select, SettingRow, SettingRows } from "@/components/shared";
 import { CIRCLE_TYPE_LABEL, circleTypeNoun, indexCircles, isGroup, startedInside } from "@/lib/circles.util";
 import { circleFederation } from "@/lib/federation.util";
+import { useDelegateHold } from "@/lib/hooks";
 import { changedFields, checkChanges, checkCircleBasics, hasChanges, neighborhoodConsentFor } from "@/lib/proposals.util";
 import type { Circle, CircleProposal, CircleType, ProposalChanges } from "@/lib/types";
 import { CircleBasicsFields } from "./circle-basics-fields";
@@ -58,7 +59,7 @@ export function CircleDetailsPage({ circle: o, circles, memberId, openProposal, 
   const federation = circleFederation(o, indexCircles(circles));
   const fixedType = !!federation || o.type === "federation";
   const { consentError, setConsentError, clearError, fieldError } = useConsentError();
-  const locked = !!openProposal;
+  const locked = useDelegateHold(o) !== null || !!openProposal;
   const [saving, setSaving] = useState(false);
   const [confirmingDiscard, setConfirmingDiscard] = useState(false);
   const [confirmingNeighborhood, setConfirmingNeighborhood] = useState(false);

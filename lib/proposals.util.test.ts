@@ -427,7 +427,7 @@ describe("a circle in a federation", () => {
   });
   it("must keep a delegate when its roles change", () => {
     expect(check({ roles: [{ label: "Delegate", memberId: 2 }, { label: "Leader", memberId: 1 }] })).toBeNull();
-    expect(check({ roles: [{ label: "Delegate", memberId: null }] })).toMatchObject({ field: "roles", message: expect.stringMatching(/Choose a delegate/) });
+    expect(check({ roles: [{ label: "Delegate", memberId: null }] })).toMatchObject({ field: "roles", message: expect.stringMatching(/not left unassigned/) });
     expect(check({ roles: [{ label: "Leader", memberId: 1 }] })).toMatchObject({ field: "roles" });
   });
   it("keeps Roles switched on, to choose its delegate", () => {

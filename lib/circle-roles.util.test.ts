@@ -139,13 +139,17 @@ describe("a circle in a federation", () => {
     expect(roles.find((r) => r.label === "Delegate")).toEqual({ label: "Delegate", builtin: true, memberId: 2 });
     expect(assembleCircleRoles([{ label: "Delegate", memberId: 2 }], [1, 2], "cooperative").some((r) => r.label === "Delegate")).toBe(false);
   });
-  it("must name a delegate, who is one of its members", () => {
+  it("may have no delegate until one is chosen, who is one of its members", () => {
+    expect(validateCircleRoles([{ label: "Secretary", memberId: 1 }], [1, 2], "cooperative", true)).toBeNull();
     expect(validateCircleRoles([{ label: "Delegate", memberId: 2 }], [1, 2], "cooperative", true)).toBeNull();
-    expect(validateCircleRoles([{ label: "Delegate", memberId: null }], [1, 2], "cooperative", true)).toMatch(/Choose a delegate/);
-    expect(validateCircleRoles([{ label: "Secretary", memberId: 1 }], [1, 2], "cooperative", true)).toMatch(/Choose a delegate/);
     expect(validateCircleRoles([{ label: "Delegate", memberId: 9 }], [1, 2], "cooperative", true)).toMatch(/Only members/);
   });
-  it("needs none anywhere else", () => {
-    expect(validateCircleRoles([], [1, 2], "cooperative")).toBeNull();
+  it("can change its delegate but not leave the role unassigned", () => {
+    expect(validateCircleRoles([{ label: "Delegate", memberId: 1 }], [1, 2], "cooperative", true, 2)).toBeNull();
+    expect(validateCircleRoles([{ label: "Delegate", memberId: null }], [1, 2], "cooperative", true, 2)).toMatch(/not left unassigned/);
+    expect(validateCircleRoles([{ label: "Secretary", memberId: 1 }], [1, 2], "cooperative", true, 2)).toMatch(/not left unassigned/);
+  });
+  it("isn't held to that anywhere else", () => {
+    expect(validateCircleRoles([], [1, 2], "circle", false, 2)).toBeNull();
   });
 });

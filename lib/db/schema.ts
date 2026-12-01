@@ -34,7 +34,6 @@ import type {
   ReminderHours,
   AvailabilityWindow,
   NotificationChannel,
-  NomineeStatus,
   NotificationKind,
   ProposalChanges,
   ProposalKind,
@@ -961,29 +960,6 @@ export const proposalDeciders = pgTable(
     primaryKey({ columns: [t.proposalId, t.circleId] }),
     index("circle_proposal_deciders_circle_idx").on(t.circleId),
     check("circle_proposal_deciders_stage", sql`${t.stage} in (1, 2)`),
-  ]
-);
-
-/* The delegate each deciding circle puts forward to the coordinating circle.
-   Its members can object to the nominee without ending the proposal, which
-   only drops them and asks for another; silence is consent, as everywhere. */
-export const proposalNominees = pgTable(
-  "circle_proposal_nominees",
-  {
-    id: integer("id").generatedAlwaysAsIdentity().primaryKey(),
-    proposalId: text("proposal_id").notNull(),
-    circleId: text("circle_id").notNull(),
-    memberId: integer("member_id").notNull().references(() => members.id, { onDelete: "cascade" }),
-    nominatedBy: integer("nominated_by").notNull().references(() => members.id, { onDelete: "cascade" }),
-    status: text("status").$type<NomineeStatus>().notNull().default("open"),
-    objectedBy: integer("objected_by").references(() => members.id, { onDelete: "set null" }),
-    objectionReason: text("objection_reason"),
-    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-  },
-  (t) => [
-    foreignKey({ name: "circle_proposal_nominees_decider_fk", columns: [t.proposalId, t.circleId], foreignColumns: [proposalDeciders.proposalId, proposalDeciders.circleId] }).onDelete("cascade"),
-    // one nominee at a time per circle, whether still open or chosen
-    uniqueIndex("circle_proposal_nominees_current").on(t.proposalId, t.circleId).where(sql`${t.status} in ('open', 'chosen')`),
   ]
 );
 

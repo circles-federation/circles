@@ -9,7 +9,7 @@ export default function Page() {
   const { id } = useParams<{ id: string }>();
   const nav = useAppNav();
   const router = useRouter();
-  const { proposals, circles, events, profile, respondToProposal, nominateDelegate, objectToDelegate, withdrawProposal, cancelEvent, removeNeighborhoodPost } = useAppState();
+  const { proposals, circles, events, profile, respondToProposal, withdrawProposal, cancelEvent, removeNeighborhoodPost } = useAppState();
 
   // only those with a say in it (and its proposer) are ever sent a proposal
   // (getProposalsForMember), so to anyone else it doesn't exist
@@ -33,7 +33,7 @@ export default function Page() {
         : circle.members;
   const explainer =
     proposal.kind === "coordinating_circle"
-      ? `${circle.name} consents first. Then each other circle is asked, and chooses its delegate.`
+      ? `${circle.name} consents first, then each other circle. Once it's formed, each chooses its delegate.`
       : proposal.kind === "remove_message"
       ? "Until this is decided the message is collapsed in the chat as under review. If it passes it's removed for everyone; otherwise it stays as it was."
       : proposal.kind === "post"
@@ -58,8 +58,6 @@ export default function Page() {
       onOpenCircle={() => nav.openCircle(circle)}
       onOpenMember={(m) => nav.openMember(m)}
       onRespond={(response, reason) => respondToProposal(proposal.id, response, reason)}
-      onNominate={(circleId, memberId) => nominateDelegate(proposal.id, circleId, memberId)}
-      onObjectToNominee={(circleId, reason) => objectToDelegate(proposal.id, circleId, reason)}
       {...(event ? { onOpenEvent: () => nav.openEvent(event) } : {})}
       consentIsRsvp={!!event && !event.roles?.length}
       {...(event && open

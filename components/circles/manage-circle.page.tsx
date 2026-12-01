@@ -7,6 +7,8 @@ import { circleHasRoles } from "@/lib/circle-roles.util";
 import { circleIsInFederation, federationRefusal } from "@/lib/federation.util";
 import { CIRCLE_FEATURES, circleCanHaveCircles, circleCanHaveInbox, circleHasPage, circleHasPublicWiki, circleHasWiki, featuresOf, indexCircles } from "@/lib/circles.util";
 import type { Circle, CircleProposal } from "@/lib/types";
+import { useDelegateHold } from "@/lib/hooks";
+import { DelegateHold } from "./consent-form";
 import { ProposalBanner } from "./proposal-banner";
 
 interface ManageCirclePageProps {
@@ -63,6 +65,9 @@ export function ManageCirclePage({ circle: o, circles, memberId, openProposal, o
   // a Circle, a collective or a co-op may have an Inbox
   const showInbox = circleCanHaveInbox(o);
   const showNewCircle = circleCanHaveCircles(o);
+  // a federation waiting for delegates can't propose anything yet
+  const hold = useDelegateHold(o);
+  const lockedDetail = hold ? "Waiting for delegates" : openProposal ? LOCKED : null;
   // a collective or co-op not yet in one
   const showFederate = !federationRefusal(o, indexCircles(circles));
   const base = `/circles/${o.id}/manage`;
@@ -85,12 +90,13 @@ export function ManageCirclePage({ circle: o, circles, memberId, openProposal, o
         {/* pt-0: the top bar's title (Manage circle) is the page's only heading */}
         <Section className="pt-0">
           {/* holding Details and Roles until it's decided */}
+          {hold && <DelegateHold message={hold} className="mb-5" />}
           {openProposal && <ProposalBanner proposal={openProposal} memberId={memberId} className="mb-5" />}
           <div className="flex flex-col gap-3">
-            {showFeatures && <MenuRow href={`${base}/features`} icon={AdjustmentsHorizontalIcon} label="Features" detail={openProposal ? LOCKED : featuresSummary(o)} />}
-            <MenuRow href={`${base}/details`} icon={IdentificationIcon} label="Details" detail={openProposal ? LOCKED : detailsSummary(o, circleIsInFederation(o, indexCircles(circles)))} />
-            {showRoles && <MenuRow href={`${base}/roles`} icon={UserGroupIcon} label="Roles" detail={openProposal ? LOCKED : rolesSummary(o)} />}
-            {showInbox && <MenuRow href={`${base}/inbox`} icon={InboxIcon} label="Inbox" detail={openProposal ? LOCKED : o.inbox ? "On: anyone can write to it" : "Off"} />}
+            {showFeatures && <MenuRow href={`${base}/features`} icon={AdjustmentsHorizontalIcon} label="Features" detail={lockedDetail ?? featuresSummary(o)} />}
+            <MenuRow href={`${base}/details`} icon={IdentificationIcon} label="Details" detail={lockedDetail ?? detailsSummary(o, circleIsInFederation(o, indexCircles(circles)))} />
+            {showRoles && <MenuRow href={`${base}/roles`} icon={UserGroupIcon} label="Roles" detail={lockedDetail ?? rolesSummary(o)} />}
+            {showInbox && <MenuRow href={`${base}/inbox`} icon={InboxIcon} label="Inbox" detail={lockedDetail ?? o.inbox ? "On: anyone can write to it" : "Off"} />}
             {showWiki && <MenuRow href={`${base}/wiki`} icon={BookOpenIcon} label="Wiki" detail={circleHasPublicWiki(o) ? "A public page about this circle" : "A page about this group, for its members"} />}
             {/* seldom done, like starting a new team, so here rather than in the circle's menu */}
             {showNewCircle && <MenuRow href={`/circles/new?parent=${o.id}`} icon={RingIcon} label="New circle" detail="Start a circle inside this one" />}

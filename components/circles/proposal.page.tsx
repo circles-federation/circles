@@ -7,8 +7,8 @@ import type { MutationResult } from "@/components/providers/app-state-provider";
 import { Button, ConfirmModal, Eyebrow, EyebrowGroup, CappedChip, PageContainer, TextArea, useToast, BOXED_LIST } from "@/components/shared";
 import { fmtDateTime } from "@/lib/format.util";
 import { useCirclesById, useMemberById } from "@/lib/hooks";
-import { answerIsStale, pendingFederationCircles } from "@/lib/federation.util";
-import { FederationDeciderName, FederationDeciderStatus } from "./federation-deciders";
+import { pendingFederationCircles } from "@/lib/federation.util";
+import { FederationDeciderHeading } from "./federation-decider-heading";
 import { OBJECTION_REASON_MAX, RESPONSE_LABEL, isEventProposal, proposalTitle, responseOf } from "@/lib/proposals.util";
 import type { Circle, CircleProposal, ConsentResponse, Member } from "@/lib/types";
 
@@ -36,9 +36,6 @@ interface ProposalPageProps {
   // an event proposal where consenting is also an RSVP (one without signup roles)
   consentIsRsvp?: boolean;
   onWithdraw?: () => Promise<MutationResult>;
-  // a federation proposal's delegates
-  onNominate?: (circleId: string, memberId: number) => Promise<MutationResult>;
-  onObjectToNominee?: (circleId: string, reason: string) => Promise<MutationResult>;
 }
 
 // each answer's look: green, thumb up, likes it; yellow, a check, accepts it
@@ -58,7 +55,7 @@ const ANSWER_STYLE: Record<ConsentResponse, { button: string; dot: string; icon:
 // what each kind is about, as its section heads it
 const ABOUT: Record<CircleProposal["kind"], string> = { change: "What it changes", event: "The event", post: "The post", new_circle: "The circle", remove_message: "The message", coordinating_circle: "The federation" };
 
-export function ProposalPage({ proposal: p, circle, deciders, explainer, onOpenStarted, onOpenChat, memberId, onOpenCircle, onOpenMember, onRespond, onOpenEvent, consentIsRsvp = false, onWithdraw, onNominate, onObjectToNominee }: ProposalPageProps) {
+export function ProposalPage({ proposal: p, circle, deciders, explainer, onOpenStarted, onOpenChat, memberId, onOpenCircle, onOpenMember, onRespond, onOpenEvent, consentIsRsvp = false, onWithdraw }: ProposalPageProps) {
   // it proposes holding an event, not changing the circle
   const event = isEventProposal(p);
   const [withdrawing, setWithdrawing] = useState(false);
@@ -71,11 +68,9 @@ export function ProposalPage({ proposal: p, circle, deciders, explainer, onOpenS
   const mine = responseOf(p, memberId);
   const open = p.status === "open";
   const byId = useCirclesById();
-  // a federation is answered by circle: once yours has consented, you're done,
-  // and a delegate named after you answered asks you again
+  // a federation is answered by circle: once yours has consented, you're done
   const federation = p.kind === "coordinating_circle";
   const canAnswer = open && p.proposerId !== memberId && (!federation || pendingFederationCircles(p, memberId, byId).length > 0);
-  const stale = federation && canAnswer && answerIsStale(p, memberId, byId);
   // the answer being weighed, before it's confirmed: every answer is asked to be
   // confirmed, an objection with its reason
   const [choice, setChoice] = useState<ConsentResponse | null>(null);
@@ -185,10 +180,7 @@ export function ProposalPage({ proposal: p, circle, deciders, explainer, onOpenS
               <div className="flex flex-col gap-8">
                 {(p.deciders ?? []).map((d) => (
                   <div key={d.circleId}>
-                    <FederationDeciderName circleId={d.circleId} />
-                    <div className="mt-1">
-                      <FederationDeciderStatus proposal={p} decider={d} memberId={memberId} onNominate={onNominate!} onObjectToNominee={onObjectToNominee!} />
-                    </div>
+                    <FederationDeciderHeading proposal={p} decider={d} />
                     {d.releasedAt && <div className="mt-3">{answers(byId[d.circleId]?.members ?? [])}</div>}
                   </div>
                 ))}
@@ -220,7 +212,6 @@ export function ProposalPage({ proposal: p, circle, deciders, explainer, onOpenS
                 )
               ) : (
                 <>
-                  {stale && <p className="mb-3 font-serif text-base text-flame-text">A delegate was named since you answered. Answer again to include them.</p>}
                   {federation && <p className="mb-3 font-serif text-sm leading-snug text-soft">Objecting here ends the whole proposal.</p>}
                   {mine && <p className="mb-3 font-serif text-base">You answered: <strong className="font-sans">{RESPONSE_LABEL[mine.response]}</strong>. You can change it until it closes.</p>}
                   {consentIsRsvp && <p className="mb-3 font-serif text-sm leading-snug text-soft">Liking or accepting it also marks you as going.</p>}
@@ -239,7 +230,7 @@ export function ProposalPage({ proposal: p, circle, deciders, explainer, onOpenS
                           onClick={() => {
                             setError(null);
                             // your own answer needs no confirming: choosing it again clears the choice
-                            setChoice((c) => (c === r || (r === mine?.response && !stale) ? null : r));
+                            setChoice((c) => (c === r || r === mine?.response ? null : r));
                           }}
                           aria-pressed={selected}
                           className={clsx(
@@ -281,7 +272,7 @@ export function ProposalPage({ proposal: p, circle, deciders, explainer, onOpenS
                           {choice === "like" ? "You consent, and you’re glad of it." : "You consent, though it isn’t your first choice."} You can change your answer until it closes.
                         </p>
                         <div className="mt-3 flex gap-3">
-                          <Button disabled={busy || (mine?.response === choice && !stale)} onClick={() => answer(choice)}>
+                          <Button disabled={busy || mine?.response === choice} onClick={() => answer(choice)}>
                             Confirm
                           </Button>
                           <Button variant="secondary" disabled={busy} onClick={() => setChoice(null)}>
@@ -352,7 +343,7 @@ function Outcome({ proposal: p, objectorName }: { proposal: CircleProposal; obje
         ? [CheckCircleIcon, "bg-tint-leaf text-on-action", "Passed", `No one objected, so ${done}${p.decidedAt ? ` on ${fmtDateTime(new Date(p.decidedAt))}` : ""}.`]
         : p.status === "withdrawn"
           ? p.lapsed && federation
-            ? [XCircleIcon, "bg-wash text-soft", "Withdrawn automatically", "A circle had no delegate or could no longer join, so the federation won't be formed. It can be proposed again."]
+            ? [XCircleIcon, "bg-wash text-soft", "Withdrawn automatically", "A circle could no longer join, so the federation won't be formed. It can be proposed again."]
             : p.lapsed
             ? [XCircleIcon, "bg-wash text-soft", "Withdrawn automatically", "Its start time came before the circle had decided, so it was withdrawn and the event won't be held. It can be proposed again for another time."]
             : [XCircleIcon, "bg-wash text-soft", "Withdrawn", `It was withdrawn before it was decided, so it won't be ${notDone}. It can be proposed again.`]

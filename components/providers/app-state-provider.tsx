@@ -14,8 +14,6 @@ import {
   createProposalAction as dbCreateProposal,
   respondToProposalAction as dbRespondToProposal,
   proposeFederationAction as dbProposeFederation,
-  nominateDelegateAction as dbNominateDelegate,
-  objectToDelegateAction as dbObjectToDelegate,
   withdrawProposalAction as dbWithdrawProposal,
   proposeMessageRemovalAction as dbProposeMessageRemoval,
   updateCircleAction as dbUpdateCircle,
@@ -94,9 +92,6 @@ export interface AppStateValue {
   proposeCircleChanges(circleId: string, changes: ProposalChanges): Promise<{ ok: true; proposal: CircleProposal; passed: boolean } | { ok: false; error: string }>;
   respondToProposal(id: string, response: ConsentResponse, reason?: string): Promise<MutationResult>;
   proposeFederation(input: NewFederationInput): Promise<{ ok: true; proposal: CircleProposal } | { ok: false; error: string }>;
-  // a federation proposal's delegates, for a circle that's being asked
-  nominateDelegate(proposalId: string, circleId: string, memberId: number): Promise<MutationResult>;
-  objectToDelegate(proposalId: string, circleId: string, reason: string): Promise<MutationResult>;
   // its proposer takes back a change to a circle or a new Circle
   withdrawProposal(id: string): Promise<MutationResult>;
   // asks a chat message's circle to remove it; the proposal's id, to go to
@@ -529,20 +524,6 @@ export function AppStateProvider({ children, currentUserId, initialEvents, initi
     return { ok: true, proposal: result.value.proposal };
   }
 
-  async function nominateDelegate(proposalId: string, circleId: string, memberId: number): Promise<MutationResult> {
-    const result = await dbNominateDelegate(proposalId, circleId, memberId).catch(() => ({ ok: false as const, error: "Couldn't reach the server — try again." }));
-    if (!result.ok) return result;
-    adopt(result.value);
-    return { ok: true };
-  }
-
-  async function objectToDelegate(proposalId: string, circleId: string, reason: string): Promise<MutationResult> {
-    const result = await dbObjectToDelegate(proposalId, circleId, reason).catch(() => ({ ok: false as const, error: "Couldn't reach the server — try again." }));
-    if (!result.ok) return result;
-    adopt(result.value);
-    return { ok: true };
-  }
-
   async function respondToProposal(id: string, response: ConsentResponse, reason?: string): Promise<MutationResult> {
     const result = await dbRespondToProposal(id, response, reason).catch(() => ({ ok: false as const, error: "Couldn't reach the server — try again." }));
     if (!result.ok) return result;
@@ -852,8 +833,6 @@ export function AppStateProvider({ children, currentUserId, initialEvents, initi
         proposeCircleChanges: tracked(proposeCircleChanges),
         respondToProposal: tracked(respondToProposal),
         proposeFederation: tracked(proposeFederation),
-        nominateDelegate: tracked(nominateDelegate),
-        objectToDelegate: tracked(objectToDelegate),
         withdrawProposal: tracked(withdrawProposal),
         proposeMessageRemoval: tracked(proposeMessageRemoval),
         saveProfile: tracked(saveProfile),

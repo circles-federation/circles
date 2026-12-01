@@ -275,9 +275,8 @@ export interface ProposalLine {
 
 // what a member is told about a proposal: it's open for their response, or
 // how it ended
-// the last three are a federation's: a delegate put forward by the reader's
-// circle, or objected to there, and a federation that couldn't go ahead
-export type ProposalNoticeKind = "opened" | "objected" | "passed" | "nominated" | "nominee_objected" | "lapsed";
+// the last is a federation's: one that couldn't go ahead
+export type ProposalNoticeKind = "opened" | "objected" | "passed" | "lapsed";
 
 // what a proposal is for: a change to a circle (its own, or, decided by its
 // neighborhood, one inside it: see subjectCircleId), holding an event the
@@ -289,27 +288,12 @@ export type ProposalKind = "change" | "event" | "post" | "new_circle" | "remove_
 // circle, which decides first, 2 the others, who see it only once it has passed
 export type DeciderStage = 1 | 2;
 
-// the delegate a circle has put forward to a coordinating circle: open while
-// its members can object to them, objected if one did, chosen once it passes
-export type NomineeStatus = "open" | "objected" | "chosen";
-
 export interface ProposalResponse {
   memberId: number;
   response: ConsentResponse;
   // why they object, required with an objection
   reason?: string;
   respondedAt: string;
-}
-
-// the delegate a circle has put forward to a coordinating circle
-export interface ProposalNominee {
-  id: number;
-  memberId: number;
-  nominatedBy: number;
-  status: NomineeStatus;
-  objectedBy?: number;
-  objectionReason?: string;
-  createdAt: string;
 }
 
 // a circle deciding a coordinating-circle proposal, and how far it has got;
@@ -320,8 +304,6 @@ export interface ProposalDecider {
   releasedAt?: string;
   closesAt?: string;
   passedAt?: string;
-  // everyone put forward as its delegate, oldest first; the last may be current
-  nominees: ProposalNominee[];
 }
 
 export interface CircleProposal {

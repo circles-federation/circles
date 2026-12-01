@@ -135,24 +135,6 @@ export async function proposeFederationAction(input: NewFederationInput) {
   return result;
 }
 
-export async function nominateDelegateAction(proposalId: string, circleId: string, nomineeId: number) {
-  const result = await asMember(async (memberId) => {
-    await proposals.nominateFederationDelegate(memberId, proposalId, circleId, nomineeId);
-    return stateFor(memberId);
-  });
-  if (result.ok) after(() => deliverProposalNotifications());
-  return result;
-}
-
-export async function objectToDelegateAction(proposalId: string, circleId: string, reason: string) {
-  const result = await asMember(async (memberId) => {
-    await proposals.objectToFederationDelegate(memberId, proposalId, circleId, reason);
-    return stateFor(memberId);
-  });
-  if (result.ok) after(() => deliverProposalNotifications());
-  return result;
-}
-
 export async function respondToProposalAction(id: string, response: ConsentResponse, reason?: string) {
   const result = await asMember(async (memberId) => {
     const answered = await proposals.respondToProposal(memberId, id, response, reason);

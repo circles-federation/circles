@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import { indexCircles } from "./circles.util";
 import {
   checkNewFederation,
+  circlesWithoutDelegate,
+  delegateWaitMessage,
   circleIsInFederation,
   defaultFederationParent,
   describeNewFederation,
@@ -33,7 +35,6 @@ const input = (over: Partial<NewFederationInput> = {}): NewFederationInput => ({
   tagline: "",
   parentId: "city",
   circleId: "bikes",
-  delegateId: 1,
   joinIds: ["grocery"],
   ...over,
 });
@@ -101,10 +102,6 @@ describe("checkNewFederation", () => {
     expect(checkNewFederation(input({ joinIds: ["joined"] }), 1, circles)?.message).toBe("Joined Co-op: already in a federation.");
     expect(checkNewFederation(input({ joinIds: ["nope"] }), 1, circles)?.field).toBe("circleIds");
   });
-  it("needs a delegate from the proposer's own circle", () => {
-    expect(checkNewFederation(input({ delegateId: undefined }), 1, circles)?.field).toBe("delegateId");
-    expect(checkNewFederation(input({ delegateId: 3 }), 1, circles)?.field).toBe("delegateId");
-  });
   it("only sits in a neighborhood or the city", () => {
     expect(checkNewFederation(input({ parentId: "council" }), 1, circles)?.field).toBe("parentId");
     expect(checkNewFederation(input({ parentId: "bikes" }), 1, circles)?.field).toBe("parentId");
@@ -128,23 +125,21 @@ describe("federationDeciders", () => {
 
 describe("describeNewFederation", () => {
   it("reads as the proposal does to the circles asked", () => {
-    const lines = describeNewFederation({ name: " Alliance ", tagline: "" }, { parent: "Providence", circles: ["Bikes", "Grocery"], ownCircle: "Bikes", delegate: "Ona" });
+    const lines = describeNewFederation({ name: " Alliance ", tagline: "" }, { parent: "Providence", circles: ["Bikes", "Grocery"] });
     expect(lines.map((l) => [l.label, l.after])).toEqual([
       ["Name", "Alliance"],
       ["Type", "Federation"],
       ["Where", "Providence"],
       ["Circles", "Bikes; Grocery"],
-      ["Bikes's delegate", "Ona"],
     ]);
   });
 });
 
 describe("federationStep", () => {
-  const at = (n: number) => new Date(2026, 10, 5, 12, n);
   const state = (over: Partial<FederationState> = {}): FederationState => ({
     proposerId: 1,
     deciders: [
-      { circleId: "a", stage: 1, memberIds: [1, 2], passed: false, nominee: { status: "open", createdAt: at(0) } },
+      { circleId: "a", stage: 1, memberIds: [1, 2], passed: false },
       { circleId: "b", stage: 2, memberIds: [3, 4], passed: false },
     ],
     responses: [],
@@ -152,68 +147,70 @@ describe("federationStep", () => {
   });
 
   it("waits on the first circle until all its members have consented", () => {
-    expect(federationStep(state(), false)).toEqual({ passed: [], release: false, lapse: null, done: false });
+    expect(federationStep(state(), false)).toEqual({ passed: [], release: false, done: false });
   });
   it("passes the first circle and releases the rest once its members have consented", () => {
-    const s = state({ responses: [{ memberId: 2, response: "accept", respondedAt: at(5) }] });
-    expect(federationStep(s, false)).toEqual({ passed: ["a"], release: true, lapse: null, done: false });
+    expect(federationStep(state({ responses: [{ memberId: 2, response: "accept" }] }), false)).toEqual({ passed: ["a"], release: true, done: false });
   });
   it("passes the first circle at its deadline, silence being consent", () => {
-    expect(federationStep(state(), true)).toEqual({ passed: ["a"], release: true, lapse: null, done: false });
+    expect(federationStep(state(), true)).toEqual({ passed: ["a"], release: true, done: false });
   });
   it("doesn't count an objection as consent", () => {
-    const s = state({ responses: [{ memberId: 2, response: "object", respondedAt: at(5) }] });
-    expect(federationStep(s, false).release).toBe(false);
+    expect(federationStep(state({ responses: [{ memberId: 2, response: "object" }] }), false).release).toBe(false);
   });
 
-  const second = (over: Partial<FederationState["deciders"][number]> = {}, responses: FederationState["responses"] = []): FederationState =>
+  const second = (responses: FederationState["responses"] = [], memberIds = [3, 4]): FederationState =>
     state({
       deciders: [
         { circleId: "a", stage: 1, memberIds: [1, 2], passed: true },
-        { circleId: "b", stage: 2, memberIds: [3, 4], passed: false, nominee: { status: "open", createdAt: at(10) }, ...over },
+        { circleId: "b", stage: 2, memberIds, passed: false },
       ],
       responses,
     });
 
-  it("passes a released circle early once every member has consented since its delegate was named", () => {
+  it("passes a released circle early once every member has consented", () => {
     const all: FederationState["responses"] = [
-      { memberId: 3, response: "like", respondedAt: at(11) },
-      { memberId: 4, response: "accept", respondedAt: at(12) },
+      { memberId: 3, response: "like" },
+      { memberId: 4, response: "accept" },
     ];
-    expect(federationStep(second({}, all), false)).toEqual({ passed: ["b"], release: false, lapse: null, done: true });
-  });
-  it("makes members consent again to a delegate named after they answered", () => {
-    const early: FederationState["responses"] = [
-      { memberId: 3, response: "like", respondedAt: at(5) },
-      { memberId: 4, response: "like", respondedAt: at(12) },
-    ];
-    expect(federationStep(second({}, early), false)).toEqual({ passed: [], release: false, lapse: null, done: false });
+    expect(federationStep(second(all), false)).toEqual({ passed: ["b"], release: false, done: true });
+    expect(federationStep(second(all.slice(1)), false)).toEqual({ passed: [], release: false, done: false });
   });
   it("takes the proposer's consent as given in a circle they're also in", () => {
-    const s = second({ memberIds: [1, 4] }, [{ memberId: 4, response: "like", respondedAt: at(12) }]);
-    expect(federationStep(s, false).done).toBe(true);
+    expect(federationStep(second([{ memberId: 4, response: "like" }], [1, 4]), false).done).toBe(true);
   });
-  it("passes a circle with a delegate at the deadline, silence being consent", () => {
-    expect(federationStep(second(), true)).toEqual({ passed: ["b"], release: false, lapse: null, done: true });
-  });
-  it("lapses at the deadline when a circle has no delegate, or its delegate was objected to", () => {
-    expect(federationStep(second({ nominee: undefined }), true)).toEqual({ passed: [], release: false, lapse: "b", done: false });
-    expect(federationStep(second({ nominee: { status: "objected", createdAt: at(10) } }), true).lapse).toBe("b");
-  });
-  it("waits, rather than lapsing, before the deadline", () => {
-    expect(federationStep(second({ nominee: undefined }), false)).toEqual({ passed: [], release: false, lapse: null, done: false });
+  it("passes the rest at the deadline", () => {
+    expect(federationStep(second(), true)).toEqual({ passed: ["b"], release: false, done: true });
   });
   it("is done only when every released circle has passed", () => {
     const s: FederationState = {
       proposerId: 1,
       deciders: [
         { circleId: "a", stage: 1, memberIds: [1], passed: true },
-        { circleId: "b", stage: 2, memberIds: [3], passed: true },
-        { circleId: "c", stage: 2, memberIds: [4], passed: false, nominee: { status: "open", createdAt: at(10) } },
+        { circleId: "b", stage: 2, memberIds: [3], passed: false },
+        { circleId: "c", stage: 2, memberIds: [4], passed: false },
       ],
-      responses: [],
+      responses: [{ memberId: 3, response: "like" }],
     };
-    expect(federationStep(s, false).done).toBe(false);
-    expect(federationStep(s, true)).toEqual({ passed: ["c"], release: false, lapse: null, done: true });
+    expect(federationStep(s, false)).toEqual({ passed: ["b"], release: false, done: false });
+  });
+});
+
+describe("waiting for delegates", () => {
+  const held = (memberId: number | null) => [{ label: "Delegate", builtin: true, memberId }];
+  const federation = circle({ id: "f", type: "federation", parentId: "city" });
+  const inside = [
+    circle({ id: "x", type: "cooperative", parentId: "f", roles: held(1) }),
+    circle({ id: "y", type: "cooperative", parentId: "f", roles: held(null) }),
+    circle({ id: "z", type: "collective", parentId: "f" }),
+    circle({ id: "away", type: "collective", parentId: "city" }),
+  ];
+  it("lists the circles inside a federation that have no delegate", () => {
+    expect(circlesWithoutDelegate(federation, inside).map((c) => c.id)).toEqual(["y", "z"]);
+    expect(circlesWithoutDelegate(circle({ id: "f", type: "cooperative" }), inside)).toEqual([]);
+  });
+  it("says who it's waiting for", () => {
+    expect(delegateWaitMessage("Alliance", ["Bikes"])).toContain("a delegate from Bikes.");
+    expect(delegateWaitMessage("Alliance", ["Bikes", "Grocery", "Tools"])).toContain("from Bikes, Grocery and Tools.");
   });
 });

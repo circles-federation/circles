@@ -5,6 +5,7 @@ import { HandRaisedIcon } from "@heroicons/react/24/outline";
 import { useBackHandler } from "@/components/providers/back-handler-provider";
 import { useTopBarAction } from "@/components/providers/top-bar-action-provider";
 import { ConfirmModal, Label, PageContainer, Switch } from "@/components/shared";
+import { useDelegateHold } from "@/lib/hooks";
 import { changedFields, checkChanges, hasChanges } from "@/lib/proposals.util";
 import type { Circle, CircleProposal, ProposalChanges } from "@/lib/types";
 import { ConsentNotice, useConsentError } from "./consent-form";
@@ -28,7 +29,7 @@ export function CircleInboxSettingsPage({ circle: o, circles, memberId, openProp
   const { consentError, setConsentError, clearError, fieldError } = useConsentError();
   const [saving, setSaving] = useState(false);
   const [confirmingDiscard, setConfirmingDiscard] = useState(false);
-  const locked = !!openProposal;
+  const locked = useDelegateHold(o) !== null || !!openProposal;
   const proposed = changedFields(o, { inbox });
   const dirty = hasChanges(proposed);
 

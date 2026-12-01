@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { asc, eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import type { Tx } from "./client";
 import { syncDelegate } from "./memberships";
-import { circleMembers, circleRoles, circles } from "./schema";
+import { circleRoles, circles } from "./schema";
 import { assembleCircleRoles, DELEGATE, type CircleRoleDraft } from "@/lib/circle-roles.util";
 import type { CircleRole, CircleType } from "@/lib/types";
 
@@ -22,24 +22,19 @@ const parentOf = alias(circles, "parent_circle");
    Returns the roles as saved. Its delegate's place in the circle it was
    started inside, or in a federation, follows (syncDelegate). A circle in a
    federation has a Delegate whatever its type, which only its parent says, so
-   that's read here rather than trusted to every caller. */
+   that's read here rather than trusted to every caller; and once it has one
+   it keeps one, so if the one agreed has since left, the last stays. */
 export async function writeCircleRoles(tx: Tx, circleId: string, drafts: CircleRoleDraft[], memberIds: number[], type: CircleType): Promise<CircleRole[]> {
   const [parent] = await tx.select({ type: parentOf.type }).from(circles).innerJoin(parentOf, eq(parentOf.id, circles.parentId)).where(eq(circles.id, circleId));
-  const final = assembleCircleRoles(drafts, memberIds, type, parent?.type === "federation");
+  const inFederation = parent?.type === "federation";
+  const final = assembleCircleRoles(drafts, memberIds, type, inFederation);
+  const delegate = final.find((r) => r.builtin && r.label === DELEGATE);
+  if (inFederation && delegate && delegate.memberId === null) {
+    const [last] = await tx.select({ memberId: circleRoles.memberId }).from(circleRoles).where(and(eq(circleRoles.circleId, circleId), eq(circleRoles.builtin, true), eq(circleRoles.label, DELEGATE)));
+    if (last?.memberId != null && memberIds.includes(last.memberId)) delegate.memberId = last.memberId;
+  }
   await tx.delete(circleRoles).where(eq(circleRoles.circleId, circleId));
   await tx.insert(circleRoles).values(final.map((r, position) => ({ id: randomUUID(), circleId, label: r.label, builtin: r.builtin, memberId: r.memberId, position })));
   await syncDelegate(tx, circleId);
   return final;
-}
-
-/* Make `memberId` a circle's delegate, keeping every other role as it is: how
-   a circle that joins a federation sends someone up. They must be one of its
-   members. */
-export async function setDelegate(tx: Tx, circleId: string, memberId: number): Promise<void> {
-  const [circle] = await tx.select({ type: circles.type }).from(circles).where(eq(circles.id, circleId));
-  if (!circle) return;
-  const kept = await tx.select({ label: circleRoles.label, memberId: circleRoles.memberId }).from(circleRoles).where(eq(circleRoles.circleId, circleId)).orderBy(asc(circleRoles.position));
-  const memberIds = (await tx.select({ id: circleMembers.memberId }).from(circleMembers).where(eq(circleMembers.circleId, circleId))).map((r) => r.id);
-  const drafts: CircleRoleDraft[] = [...kept.filter((r) => r.label !== DELEGATE), { label: DELEGATE, memberId }];
-  await writeCircleRoles(tx, circleId, drafts, memberIds, circle.type);
 }

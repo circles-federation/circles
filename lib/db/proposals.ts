@@ -7,7 +7,7 @@ import { syncDelegate } from "./memberships";
 import { UserFacingError } from "./errors";
 import { chatMembersOf, touchChatMessage, tombstone } from "./chat";
 import { approveHostedEvent, discardEvent, getEvent } from "./events";
-import { FederationError, advanceFederation, circlesInOpenFederation, decidersByProposal, federationProblem, lockCircles, nominateDelegate, objectToNominee, openFederation, releasedMemberIds, startFederation, hasPendingCircle, tellOfNominee } from "./federations";
+import { advanceFederation, circlesInOpenFederation, decidersByProposal, federationHold, federationProblem, hasPendingCircle, lockCircles, openFederation, releasedMemberIds, startFederation } from "./federations";
 import { discardPost, publishPost } from "./neighborhood-posts";
 import { enqueueNeighborhoodNotifications, enqueueProposalNotifications, wallClock } from "./notifications";
 import { circleChatMessages, circleMembers, circleProposals, circles, eventRsvps, eventVotes, events, members, proposalDeciders, proposalNotifications, proposalResponses, roles as eventRoles } from "./schema";
@@ -206,7 +206,7 @@ async function pass(tx: Tx, proposal: ProposalRow, actorId: number | null): Prom
   await enqueueProposalNotifications(tx, proposal.id, "passed", tell.filter((m) => m !== actorId));
 }
 
-/* A federation proposal's progress, after an answer, a delegate put forward or
+/* A federation proposal's progress, after an answer or
    its window ending: passes it when every circle has consented, lapses it when
    it can't go on (see advanceFederation). The caller holds its lock. */
 async function settleFederation(tx: Tx, proposal: ProposalRow, actorId: number | null, atDeadline: boolean): Promise<boolean> {
@@ -377,6 +377,8 @@ export async function proposeChatRemoval(memberId: number, messageId: number): P
     const [message] = await tx.select().from(circleChatMessages).where(eq(circleChatMessages.id, messageId)).for("update");
     if (!message) throw new ProposalError("That message doesn't exist.");
     const memberIds = await chatMembersOf(memberId, message.circleId);
+    const hold = await federationHold(tx, message.circleId);
+    if (hold) throw new ProposalError(hold);
     if (message.deletedAt) throw new ProposalError("That message has already been removed.");
     if (message.authorId === memberId) throw new ProposalError("It's your message, so you can delete it yourself.");
     const [open] = await tx.select({ id: circleProposals.id }).from(circleProposals).where(and(eq(circleProposals.chatMessageId, messageId), eq(circleProposals.status, "open")));
@@ -485,9 +487,7 @@ export async function proposeFederation(memberId: number, input: NewFederationIn
   const problem = validateNewFederation(input, memberId, visible);
   if (problem) throw new ProposalError(problem);
   const byId = indexCircles(visible);
-  const delegateId = input.delegateId!;
   const ids = [input.circleId, ...input.joinIds];
-  const names = await memberNames([delegateId]);
   const id = randomUUID();
   await db.transaction(async (tx) => {
     // locked, so two proposals naming the same circle can't both be made
@@ -505,53 +505,19 @@ export async function proposeFederation(memberId: number, input: NewFederationIn
         lines: describeNewFederation(input, {
           parent: byId[input.parentId]?.name ?? "",
           circles: ids.map((c) => byId[c]?.name ?? c),
-          ownCircle: byId[input.circleId]?.name ?? "",
-          delegate: names.get(delegateId) ?? "A former member",
         }),
         closesAt: new Date(Date.now() + PROPOSAL_WINDOW_MS),
       })
       .returning();
     await tx.insert(proposalResponses).values({ proposalId: id, memberId, response: "like" });
-    await openFederation(tx, row!, input.circleId, delegateId, input.joinIds);
+    await openFederation(tx, row!, input.circleId, input.joinIds);
     // checked again against the circles as they are, now they're locked
-    const stale = await federationProblem(tx, row!, false);
+    const stale = await federationProblem(tx, row!);
     if (stale) throw new ProposalError(stale);
     await enqueueProposalNotifications(tx, id, "opened", (await memberIdsOf(tx, input.circleId)).filter((m) => m !== memberId));
     await settleFederation(tx, row!, memberId, false);
   });
   const [proposal] = await withResponses(await db.select().from(circleProposals).where(eq(circleProposals.id, id)));
-  return proposal!;
-}
-
-// a federation proposal that's still open, locked, or the error anyone not in on it gets
-async function openFederationRow(tx: Tx, id: string): Promise<ProposalRow> {
-  const [row] = await tx.select().from(circleProposals).where(and(eq(circleProposals.id, id), eq(circleProposals.kind, "coordinating_circle"))).for("update");
-  if (!row) throw new FederationError("That proposal doesn't exist.");
-  if (row.status !== "open") throw new FederationError("This proposal has already been decided.");
-  return row;
-}
-
-/* A member of one of the circles being asked puts forward its delegate to the
-   federation. Returns the proposal as it stands, which a circle whose only
-   other member is the proposer may have just passed. */
-export async function nominateFederationDelegate(memberId: number, proposalId: string, circleId: string, nomineeId: number): Promise<CircleProposal> {
-  await db.transaction(async (tx) => {
-    const row = await openFederationRow(tx, proposalId);
-    await nominateDelegate(tx, row, memberId, circleId, nomineeId, new Date());
-    await settleFederation(tx, row, memberId, false);
-    await tellOfNominee(tx, proposalId, circleId, memberId);
-  });
-  const [proposal] = await withResponses(await db.select().from(circleProposals).where(eq(circleProposals.id, proposalId)));
-  return proposal!;
-}
-
-// an objection to the delegate a circle has put forward: it drops them, and the proposal waits for another
-export async function objectToFederationDelegate(memberId: number, proposalId: string, circleId: string, reason: string): Promise<CircleProposal> {
-  await db.transaction(async (tx) => {
-    const row = await openFederationRow(tx, proposalId);
-    await objectToNominee(tx, row, memberId, circleId, reason, new Date());
-  });
-  const [proposal] = await withResponses(await db.select().from(circleProposals).where(eq(circleProposals.id, proposalId)));
   return proposal!;
 }
 
@@ -628,6 +594,8 @@ export async function createProposal(memberId: number, circleId: string, draft: 
   const visible = await getCirclesForMember(memberId);
   const circle = visible.find((c) => c.id === circleId);
   if (!circle || !circle.members.includes(memberId)) throw new ProposalError("Only a circle's members can propose changes to it.");
+  const hold = await federationHold(db, circleId);
+  if (hold) throw new ProposalError(hold);
   const changes = changedFields(circle, draft);
   if (!hasChanges(changes)) throw new ProposalError("There's nothing to propose: nothing would change.");
   const problem = validateChanges(circle, changes, visible) ?? missingCircleBasics(circle, changes);

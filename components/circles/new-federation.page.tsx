@@ -5,12 +5,10 @@ import { HandRaisedIcon, PlusIcon, XMarkIcon } from "@heroicons/react/24/outline
 import { useAppState } from "@/components/providers/app-state-provider";
 import { useBackHandler } from "@/components/providers/back-handler-provider";
 import { useTopBarAction } from "@/components/providers/top-bar-action-provider";
-import { BOXED_LIST, Button, CircleTypeIcon, ConfirmModal, GhostIconButton, Input, Label, PageContainer, RichSelect, useFederationExplorer } from "@/components/shared";
-import { rolesHeldBy } from "@/lib/circle-roles.util";
+import { BOXED_LIST, Button, CircleTypeIcon, ConfirmModal, GhostIconButton, Input, Label, PageContainer, useFederationExplorer } from "@/components/shared";
 import { CIRCLE_NAME_MAX, CIRCLE_TAGLINE_MAX, indexCircles } from "@/lib/circles.util";
 import { MAX_FEDERATION_CIRCLES, checkNewFederation, defaultFederationParent, federationRefusal, type NewFederationInput } from "@/lib/federation.util";
-import { useMemberById } from "@/lib/hooks";
-import type { Circle, Member } from "@/lib/types";
+import type { Circle } from "@/lib/types";
 import { ParentCircleSelect, useParentCircleExplorer } from "./parent-circle-select";
 
 interface NewFederationPageProps {
@@ -22,29 +20,26 @@ interface NewFederationPageProps {
 }
 
 /* Manage circle → Federate: a collective or co-op proposes a federation with
-   others: its name, who joins, where it sits (the neighborhood they share to
-   start with, else the city) and this circle's delegate to it. The top bar's
-   orange Propose asks first; Back asks before discarding. */
+   others: its name, who joins and where it sits (the neighborhood they share
+   to start with, else the city). Delegates are chosen once it has formed. The
+   top bar's orange Propose asks first; Back asks before discarding. */
 export function NewFederationPage({ circle: o, circles, onPropose, onBack }: NewFederationPageProps) {
   const { profile } = useAppState();
-  const memberById = useMemberById();
   const byId = useMemo(() => indexCircles(circles), [circles]);
   const [name, setName] = useState("");
   const [tagline, setTagline] = useState("");
   const [joinIds, setJoinIds] = useState<string[]>([]);
   // follows the circles chosen until the proposer chooses a place themself
   const [chosenParent, setChosenParent] = useState<string | null>(null);
-  const [delegateId, setDelegateId] = useState<number | null>(null);
   const [proposing, setProposing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmingDiscard, setConfirmingDiscard] = useState(false);
   const [confirmingProposal, setConfirmingProposal] = useState(false);
 
   const parentId = chosenParent ?? defaultFederationParent([o.id, ...joinIds], byId)?.id ?? "";
-  const members = o.members.map(memberById).filter((m): m is Member => !!m);
-  const input: NewFederationInput = { name, tagline, parentId, circleId: o.id, joinIds, ...(delegateId !== null ? { delegateId } : {}) };
+  const input: NewFederationInput = { name, tagline, parentId, circleId: o.id, joinIds };
   const problem = checkNewFederation(input, profile.id, circles);
-  const dirty = name !== "" || tagline !== "" || joinIds.length > 0 || chosenParent !== null || delegateId !== null;
+  const dirty = name !== "" || tagline !== "" || joinIds.length > 0 || chosenParent !== null;
 
   async function propose() {
     if (problem || proposing) return;
@@ -87,7 +82,7 @@ export function NewFederationPage({ circle: o, circles, onPropose, onBack }: New
     <PageContainer size="normal">
       <div className="flex flex-col gap-6">
         <p className="max-w-[42em] font-serif text-base leading-normal text-body">
-          A federation is a circle above {o.name} and the others, decided by one delegate from each. Each circle consents to joining.
+          A federation is a circle above {o.name} and the others. Each circle consents to joining, then chooses a delegate to it.
         </p>
         <div>
           <Label htmlFor="federation-name">Name</Label>
@@ -131,18 +126,6 @@ export function NewFederationPage({ circle: o, circles, onPropose, onBack }: New
           label="Where it sits"
           help="The neighborhood or city the federation goes in. Its circles move inside it."
         />
-        <div className="min-[720px]:max-w-120">
-          <Label htmlFor="federation-delegate">{o.name}&rsquo;s delegate</Label>
-          <RichSelect
-            id="federation-delegate"
-            label="Its delegate"
-            placeholder="Choose a member"
-            value={delegateId !== null ? String(delegateId) : null}
-            onChange={(v) => setDelegateId(Number(v))}
-            options={members.map((m) => ({ value: String(m.id), label: m.name, badges: rolesHeldBy(o, m.id) }))}
-          />
-          <p className="mt-1.5 font-serif text-sm leading-[1.45] text-soft">Speaks for {o.name} in the federation.</p>
-        </div>
       </div>
       {error && <p className="mt-4 font-sans text-sm font-bold text-danger">{error}</p>}
 

@@ -96,10 +96,16 @@ export function assembleCircleRoles(saved: CircleRoleDraft[], memberIds: number[
   return [...builtins, ...own];
 }
 
+// who holds a circle's Delegate role, if anyone
+export function delegateOf(circle: Pick<Circle, "roles">): number | null {
+  return circle.roles?.find((r) => r.builtin && r.label === DELEGATE)?.memberId ?? null;
+}
+
 // the first problem with a set of roles, or null when it's fine. `memberIds` is
-// who's in the circle — a role can only be held by one of them — and `type`
-// its type, which decides its built-in roles
-export function validateCircleRoles(drafts: CircleRoleDraft[], memberIds: number[], type: CircleType, inFederation = false): string | null {
+// who's in the circle — a role can only be held by one of them — `type` its
+// type, which decides its built-in roles, and `delegateId` who its delegate is
+// now
+export function validateCircleRoles(drafts: CircleRoleDraft[], memberIds: number[], type: CircleType, inFederation = false, delegateId: number | null = null): string | null {
   const seen = new Set<string>();
   let custom = 0;
   for (const d of drafts) {
@@ -114,8 +120,9 @@ export function validateCircleRoles(drafts: CircleRoleDraft[], memberIds: number
     if (d.memberId !== null && !memberIds.includes(d.memberId)) return `Only members of this circle can hold a role in it.`;
   }
   if (custom > MAX_CUSTOM_CIRCLE_ROLES) return `Keep it to ${MAX_CUSTOM_CIRCLE_ROLES} added roles or fewer.`;
-  // a federation is made of its circles' delegates, so each must have one
-  if (inFederation && !drafts.some((d) => sameLabel(d.label, DELEGATE) && d.memberId !== null)) return "Choose a delegate: every circle in a federation sends one.";
+  // a federation is made of its circles' delegates, so a seat once filled stays
+  // filled: it passes to someone else, never to no one
+  if (inFederation && delegateId !== null && !drafts.some((d) => sameLabel(d.label, DELEGATE) && d.memberId !== null)) return "Its delegate can be changed, but not left unassigned.";
   return null;
 }
 
