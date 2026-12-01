@@ -32,7 +32,7 @@ export function RsvpMenu({ answer, onGoing, onDecline, onClear, labels = { going
       namedByContents
       buttonClassName={clsx(
         RSVP_LOOK,
-        "ink-press px-6 py-3",
+        "hit ink-press px-6 py-3",
         answer === "going" ? clsx("status-pill-pale", GOING_LOOK) : answer === "declined" ? "bg-wash text-ink" : "bg-paper text-ink",
       )}
     >

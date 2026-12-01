@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { addDays, localDay } from "@/lib/recurrence.util";
 import { DECLINE_MESSAGE_MAX, type EventDraft } from "@/lib/events.util";
-import { cancelEvent, createEvent, declineEvent, getEvent, getEventsForMember, getVisibleEvent, setRsvp, updateEventDetails } from "./events";
+import { cancelEvent, createEvent, declineEvent, getEvent, getEventsForMember, getVisibleEvent, setRsvp, toggleRoleSlot, updateEventDetails } from "./events";
 import { getOrCreateShareToken, getSharedEvent } from "./event-shares";
-import { confirmGuestRsvp, setGuestAnswer, startGuestRsvp } from "./guest-rsvps";
+import { confirmGuestRsvp, findGuestRsvp, setGuestAnswer, startGuestRsvp } from "./guest-rsvps";
 import { startMeeting } from "./meeting-sessions";
 import { addCircle, addMember, ageGuestCode, eventNotices, giveRole, guestNoticeKinds, join, resetDb } from "./testing";
 
@@ -91,6 +91,24 @@ describe("saying you can't go", () => {
     expect((await cancelEvent(1, e.id)).deletedIds).toEqual([e.id]);
   });
 
+  it("is refused once they're marked present", async () => {
+    await giveRole("council", "Secretary", 1);
+    const meeting = await make(1, { circleId: "council", kind: "meeting", description: "", agenda: [{ title: "Hi", category: "report" }] });
+    await startMeeting(2, meeting.id, new Date(`${eventDay}T15:00:00`));
+    await expect(declineEvent(2, meeting.id)).rejects.toThrow(/marked present/);
+    expect((await getEvent(meeting.id))?.rsvps).toContain(2);
+  });
+
+  it("is taken back by signing up for a role the event has since gained", async () => {
+    const e = await make(1);
+    await declineEvent(2, e.id, "Out of town");
+    await updateEventDetails(1, e.id, { title: e.title, date: e.date, start: e.start, end: e.end, location: e.location, description: e.description, roles: [{ label: "Cook", min: 0 }], reminders: [] });
+    const key = (await getEvent(e.id))!.roles![0]!.key;
+    const signed = await toggleRoleSlot(2, e.id, key);
+    expect(signed.roles![0]!.members).toEqual([2]);
+    expect(signed.declines).toBeUndefined();
+  });
+
   it("is replaced by being at the meeting", async () => {
     await giveRole("council", "Secretary", 1);
     const meeting = await make(1, { circleId: "council", kind: "meeting", description: "", agenda: [{ title: "Hi", category: "report" }] });
@@ -106,8 +124,8 @@ describe("a guest who can't go", () => {
   async function declinedGuest() {
     const e = await make(1);
     const token = await getOrCreateShareToken(1, e.id);
-    const { id, code } = await startGuestRsvp(token, "Ona Park", "ona@example.test", { declined: true, message: "Away that week" });
-    await confirmGuestRsvp(id, code);
+    const { handle, code } = await startGuestRsvp(token, "Ona Park", "ona@example.test", { declined: true, message: "Away that week" });
+    const id = await confirmGuestRsvp(handle, code);
     return { e, token, id };
   }
 
@@ -129,12 +147,31 @@ describe("a guest who can't go", () => {
     expect((await cancelEvent(1, e.id)).deletedIds).toEqual([e.id]);
   });
 
+  it("gives whoever types their address nothing that opens their RSVP", async () => {
+    const { e, token, id } = await declinedGuest();
+    await ageGuestCode("event_guest_rsvps", id, "cooldown-over");
+    const stranger = await startGuestRsvp(token, "Ona", "ona@example.test");
+    expect(Object.values(stranger)).not.toContain(id);
+    expect(await findGuestRsvp([stranger.handle], e.id)).toBeNull();
+    await expect(setGuestAnswer(token, stranger.handle, { declined: false })).rejects.toThrow(/expired/);
+    await expect(confirmGuestRsvp(id, stranger.code)).rejects.toThrow(/already been used/);
+  });
+
+  it("retires an earlier handle when another code is asked for", async () => {
+    const { token, id } = await declinedGuest();
+    await ageGuestCode("event_guest_rsvps", id, "cooldown-over");
+    const theirs = await startGuestRsvp(token, "Ona", "ona@example.test");
+    await ageGuestCode("event_guest_rsvps", id, "cooldown-over");
+    const newer = await startGuestRsvp(token, "Ona", "ona@example.test", { declined: true, message: "Not mine" });
+    await expect(confirmGuestRsvp(theirs.handle, newer.code)).rejects.toThrow(/already been used/);
+  });
+
   it("keeps their answer until a new code is entered", async () => {
     const { e, token, id } = await declinedGuest();
     await ageGuestCode("event_guest_rsvps", id, "cooldown-over");
     const again = await startGuestRsvp(token, "Someone else", "ona@example.test");
     expect((await getEvent(e.id))?.guestDeclines).toHaveLength(1);
-    await confirmGuestRsvp(again.id, again.code);
+    await confirmGuestRsvp(again.handle, again.code);
     expect((await getEvent(e.id))?.guests).toEqual(["Ona"]);
   });
 });

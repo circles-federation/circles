@@ -12,6 +12,9 @@ import { GUEST_NAME_MAX } from "@/lib/guest-rsvp.util";
 
 type Step = "form" | "code" | "done";
 
+// what a call that never got there comes back as
+const UNREACHABLE = { ok: false as const, error: "Couldn't reach the server — try again." };
+
 export interface GuestAnswered {
   id: string;
   name: string;
@@ -43,6 +46,8 @@ export function GuestRsvp({ token, guest, readers }: GuestRsvpProps) {
   const [step, setStep] = useState<Step>("form");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
+  // names the emailed code until it's entered, which is when the RSVP's id comes back
+  const [handle, setHandle] = useState("");
   const [id, setId] = useState("");
   const [code, setCode] = useState("");
   const [devCode, setDevCode] = useState<string | null>(null);
@@ -64,7 +69,7 @@ export function GuestRsvp({ token, guest, readers }: GuestRsvpProps) {
     const result = await startGuestRsvpAction(token, name, email, { declined, message });
     setBusy(false);
     if (!result.ok) return setError(result.error);
-    setId(result.id);
+    setHandle(result.handle);
     setDevCode(result.code ?? null);
     setStep("code");
   }
@@ -74,9 +79,10 @@ export function GuestRsvp({ token, guest, readers }: GuestRsvpProps) {
     if (busy) return;
     setBusy(true);
     setError(null);
-    const result = await confirmGuestRsvpAction(id, code);
+    const result = await confirmGuestRsvpAction(handle, code);
     setBusy(false);
     if (!result.ok) return setError(result.error);
+    setId(result.id);
     setStep("done");
   }
 
@@ -84,7 +90,7 @@ export function GuestRsvp({ token, guest, readers }: GuestRsvpProps) {
     if (busy) return;
     setBusy(true);
     setError(null);
-    const result = await resendGuestRsvpCodeAction(id);
+    const result = await resendGuestRsvpCodeAction(handle);
     setBusy(false);
     if (!result.ok) return setError(result.error);
     setDevCode(result.code ?? null);
@@ -99,7 +105,7 @@ export function GuestRsvp({ token, guest, readers }: GuestRsvpProps) {
 
   async function change(answer: { declined: boolean; message?: string }): Promise<string | null> {
     if (!guest) return null;
-    const result = await setGuestAnswerAction(token, guest.id, answer);
+    const result = await setGuestAnswerAction(token, guest.id, answer).catch(() => UNREACHABLE);
     if (!result.ok) return result.error;
     router.refresh();
     return null;
@@ -108,7 +114,7 @@ export function GuestRsvp({ token, guest, readers }: GuestRsvpProps) {
   async function handleCancel() {
     if (!guest || busy) return;
     setBusy(true);
-    const result = await cancelGuestRsvpAction(guest.id);
+    const result = await cancelGuestRsvpAction(guest.id).catch(() => UNREACHABLE);
     setBusy(false);
     if (result.ok) router.refresh();
     else setError(result.error);

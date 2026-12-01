@@ -29,6 +29,7 @@ import {
   guestMessageDraftCount,
   guestNoticeKinds,
   guestRsvpCount,
+  guestRsvpId,
   guestRsvpRow,
   join,
   resetDb,
@@ -52,6 +53,12 @@ const draft = (over: Partial<EventDraft> = {}): EventDraft => ({
 });
 
 const make = async (memberId = 1, over: Partial<EventDraft> = {}) => (await createEvent(memberId, draft(over))).events[0]!;
+
+// a code asked for, with the id of the row waiting on it
+async function start(...args: Parameters<typeof startGuestRsvp>) {
+  const started = await startGuestRsvp(...args);
+  return { ...started, id: await guestRsvpId(started.handle) };
+}
 
 beforeEach(async () => {
   await resetDb();
@@ -135,16 +142,16 @@ describe("a guest's RSVP", () => {
 
   it("counts only once the emailed code is entered, then shows their first name", async () => {
     const { e, token } = await linked();
-    const started = await startGuestRsvp(token, "Ona Park", "ona@example.test");
+    const started = await start(token, "Ona Park", "ona@example.test");
     expect(started).toMatchObject({ email: "ona@example.test", eventTitle: "Block party" });
     expect(started.code).toMatch(/^\d{6}$/);
     expect(await confirmedGuestNames(e.id)).toEqual([]);
-    await confirmGuestRsvp(started.id, started.code);
+    await confirmGuestRsvp(started.handle, started.code);
     expect(await confirmedGuestNames(e.id)).toEqual(["Ona"]);
     expect((await getSharedEvent(token))?.going).toContain("Ona");
     expect(await guestNoticeKinds(started.id)).toEqual(["confirmed"]);
     // the code is used up
-    await expect(confirmGuestRsvp(started.id, started.code)).rejects.toThrow(/already been used/);
+    await expect(confirmGuestRsvp(started.handle, started.code)).rejects.toThrow(/already been used/);
   });
 
   it("refuses bad details, a member's address, and links or events that can't take one", async () => {
@@ -161,36 +168,36 @@ describe("a guest's RSVP", () => {
 
   it("locks after five wrong codes, even for the right one, until a new code is sent", async () => {
     const { token } = await linked();
-    const s = await startGuestRsvp(token, "Ona", "ona@example.test");
-    for (let i = 0; i < 5; i++) await expect(confirmGuestRsvp(s.id, "not the code")).rejects.toThrow(/doesn't match/);
+    const s = await start(token, "Ona", "ona@example.test");
+    for (let i = 0; i < 5; i++) await expect(confirmGuestRsvp(s.handle, "not the code")).rejects.toThrow(/doesn't match/);
     expect((await guestRsvpRow(s.id))?.attempts).toBe(5);
-    await expect(confirmGuestRsvp(s.id, s.code)).rejects.toThrow(/Too many wrong codes/);
-    await expect(renewGuestCode(s.id)).rejects.toThrow(/just sent/);
+    await expect(confirmGuestRsvp(s.handle, s.code)).rejects.toThrow(/Too many wrong codes/);
+    await expect(renewGuestCode(s.handle)).rejects.toThrow(/just sent/);
     await ageGuestCode("event_guest_rsvps", s.id, "cooldown-over");
-    const fresh = await renewGuestCode(s.id);
-    await confirmGuestRsvp(s.id, fresh.code);
+    const fresh = await renewGuestCode(s.handle);
+    await confirmGuestRsvp(s.handle, fresh.code);
     expect((await guestRsvpRow(s.id))?.confirmed).toBe(true);
   });
 
   it("refuses an expired code", async () => {
     const { token } = await linked();
-    const s = await startGuestRsvp(token, "Ona", "ona@example.test");
+    const s = await start(token, "Ona", "ona@example.test");
     await ageGuestCode("event_guest_rsvps", s.id, "expired");
-    await expect(confirmGuestRsvp(s.id, s.code)).rejects.toThrow(/expired/);
+    await expect(confirmGuestRsvp(s.handle, s.code)).rejects.toThrow(/expired/);
   });
 
   it("allows one code a minute per address, whatever its case, and keeps the first name given", async () => {
     const { token } = await linked();
-    const s = await startGuestRsvp(token, "Ona", "ona@example.test");
+    const s = await start(token, "Ona", "ona@example.test");
     await expect(startGuestRsvp(token, "Ona", "ONA@example.test")).rejects.toThrow(/just sent/);
-    await confirmGuestRsvp(s.id, s.code);
+    await confirmGuestRsvp(s.handle, s.code);
     await ageGuestCode("event_guest_rsvps", s.id, "cooldown-over");
-    const again = await startGuestRsvp(token, "Someone Else", "ONA@example.test");
+    const again = await start(token, "Someone Else", "ONA@example.test");
     expect(again.id).toBe(s.id);
     expect((await guestRsvpRow(s.id))?.name).toBe("Ona");
     expect(await guestRsvpCount()).toBe(1);
     // coming back with a code isn't news, and the RSVP stays confirmed
-    await confirmGuestRsvp(again.id, again.code);
+    await confirmGuestRsvp(again.handle, again.code);
     expect(await guestNoticeKinds(s.id)).toEqual(["confirmed"]);
   });
 
@@ -206,9 +213,9 @@ describe("a guest's RSVP", () => {
 
   it("lets only the browser holding its id find, take back, or apply from it", async () => {
     const { e, token } = await linked();
-    const s = await startGuestRsvp(token, "Ona Park", "ona@example.test");
+    const s = await start(token, "Ona Park", "ona@example.test");
     expect(await findGuestRsvp([s.id], e.id)).toBeNull();
-    await confirmGuestRsvp(s.id, s.code);
+    await confirmGuestRsvp(s.handle, s.code);
     expect(await findGuestRsvp([s.id], e.id)).toMatchObject({ id: s.id, name: "Ona Park" });
     expect(await findGuestRsvp(["someone-else"], e.id)).toBeNull();
     expect(await getVerifiedGuest([], s.id)).toBeNull();
@@ -219,8 +226,8 @@ describe("a guest's RSVP", () => {
 
   it("keeps guests on the list when a link is stopped", async () => {
     const { e, token } = await linked();
-    const s = await startGuestRsvp(token, "Ona", "ona@example.test");
-    await confirmGuestRsvp(s.id, s.code);
+    const s = await start(token, "Ona", "ona@example.test");
+    await confirmGuestRsvp(s.handle, s.code);
     await revokeShareLinks(1, e.id, "mine");
     expect(await confirmedGuestNames(e.id)).toEqual(["Ona"]);
   });
@@ -230,8 +237,8 @@ describe("what a guest is told", () => {
   async function going() {
     const e = await make();
     const token = await getOrCreateShareToken(1, e.id);
-    const s = await startGuestRsvp(token, "Ona", "ona@example.test");
-    await confirmGuestRsvp(s.id, s.code);
+    const s = await start(token, "Ona", "ona@example.test");
+    await confirmGuestRsvp(s.handle, s.code);
     return { e, s };
   }
 
@@ -268,10 +275,10 @@ describe("purging guest data", () => {
   it("deletes an RSVP never confirmed after a day, and a guest's details 30 days after the event", async () => {
     const e = await make();
     const token = await getOrCreateShareToken(1, e.id);
-    const stale = await startGuestRsvp(token, "Stale", "stale@example.test");
-    const fresh = await startGuestRsvp(token, "Fresh", "fresh@example.test");
-    const kept = await startGuestRsvp(token, "Kept", "kept@example.test");
-    await confirmGuestRsvp(kept.id, kept.code);
+    const stale = await start(token, "Stale", "stale@example.test");
+    const fresh = await start(token, "Fresh", "fresh@example.test");
+    const kept = await start(token, "Kept", "kept@example.test");
+    await confirmGuestRsvp(kept.handle, kept.code);
     await backdate("event_guest_rsvps", stale.id, 2);
     expect(await purgeGuestData()).toBe(1);
     expect(await guestRsvpRow(stale.id)).toBeUndefined();

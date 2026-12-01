@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { and, asc, eq, gte, inArray, isNotNull, isNull, lt, lte, or, sql, type Column, type SQL } from "drizzle-orm";
 import { db, type Tx } from "./client";
 import { UserFacingError } from "./errors";
-import { circleMembers, circleRoles, circles, eventAgendaItems, eventDeclines, eventGuestRsvps, eventNotifications, eventRsvps, eventSeries, eventVotes, events, roleMembers, roles } from "./schema";
+import { circleMembers, circleRoles, circles, eventAgendaItems, eventDeclines, eventGuestRsvps, eventNotifications, eventRsvps, eventSeries, eventVotes, events, meetingAttendance, roleMembers, roles } from "./schema";
 import { groupBy } from "./util";
 import { confirmedGuestCount, enqueueGuestCancellations, enqueueGuestUpdates } from "./guest-notifications";
 import { federationHold } from "./federations";
@@ -780,6 +780,8 @@ export async function declineEvent(memberId: number, id: string, message?: strin
   const note = cleanDeclineMessage(message);
   await db.transaction(async (tx) => {
     await tx.select({ id: events.id }).from(events).where(eq(events.id, id)).for("update");
+    const [present] = await tx.select({ id: meetingAttendance.memberId }).from(meetingAttendance).where(and(eq(meetingAttendance.eventId, id), eq(meetingAttendance.memberId, memberId)));
+    if (present) throw new EventError("You're marked present at this meeting.");
     await tx.delete(eventRsvps).where(and(eq(eventRsvps.eventId, id), eq(eventRsvps.memberId, memberId)));
     await tx
       .insert(eventDeclines)
@@ -816,6 +818,8 @@ export async function toggleRoleSlot(memberId: number, id: string, key: string):
       await tx.delete(roleMembers).where(and(inArray(roleMembers.roleId, held.map((h) => h.roleId)), eq(roleMembers.memberId, memberId)));
     }
     await tx.insert(roleMembers).values({ roleId: target.id, memberId });
+    // left from before the event had roles: signing up takes it back
+    await tx.delete(eventDeclines).where(and(eq(eventDeclines.eventId, id), eq(eventDeclines.memberId, memberId)));
   });
   return loadFull(id, memberId);
 }

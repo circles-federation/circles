@@ -819,6 +819,10 @@ export const eventGuestRsvps = pgTable(
     name: text("name").notNull(),
     email: text("email").notNull(),
     codeHash: text("code_hash"),
+    // names the waiting code to whoever asked for it, new with each request.
+    // The row's id isn't given out until a code is entered, since holding it
+    // is what lets someone read and change the answer
+    codeHandle: text("code_handle"),
     codeExpiresAt: timestamp("code_expires_at", { withTimezone: true }),
     codeAttempts: integer("code_attempts").notNull().default(0),
     // when the last code went out, for the one-a-minute limit
@@ -836,7 +840,7 @@ export const eventGuestRsvps = pgTable(
     emailsOffAt: timestamp("emails_off_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [uniqueIndex("event_guest_rsvps_event_email").on(t.eventId, sql`lower(${t.email})`), index("event_guest_rsvps_event_idx").on(t.eventId)]
+  (t) => [uniqueIndex("event_guest_rsvps_event_email").on(t.eventId, sql`lower(${t.email})`), uniqueIndex("event_guest_rsvps_code_handle").on(t.codeHandle), index("event_guest_rsvps_event_idx").on(t.eventId)]
 );
 
 /* An email owed to a guest about the event they RSVPed to: their

@@ -14,7 +14,8 @@ import { deliverEventNotifications } from "@/lib/notify";
    throw, and the emailed code comes back to the browser only outside
    production, as the dialog's "dev mode" hint. A confirmed RSVP is remembered
    in a cookie holding its (unguessable) id, which is also what lets the guest
-   take it back. */
+   change it or take it back, so the id is only given out once a code has been
+   entered; before that the RSVP goes by a handle. */
 
 type Result<T = object> = ({ ok: true } & T) | { ok: false; error: string };
 
@@ -36,7 +37,7 @@ function failure(err: unknown, what: string): { ok: false; error: string } {
   return { ok: false, error: "Something went wrong — try again in a moment." };
 }
 
-export async function startGuestRsvpAction(token: string, name: string, email: string, answer: GuestAnswer): Promise<Result<{ id: string; code?: string }>> {
+export async function startGuestRsvpAction(token: string, name: string, email: string, answer: GuestAnswer): Promise<Result<{ handle: string; code?: string }>> {
   try {
     // a mistyped form doesn't spend the allowance
     const problem = validateGuest(name, email);
@@ -44,16 +45,16 @@ export async function startGuestRsvpAction(token: string, name: string, email: s
     await takeAllowance();
     const started = await startGuestRsvp(token, name, email, answer);
     const failed = await sendCode(started.email, started.code, started.eventTitle, started.declined);
-    return failed ? { ok: false, error: failed } : { ok: true, id: started.id, ...devCode(started.code) };
+    return failed ? { ok: false, error: failed } : { ok: true, handle: started.handle, ...devCode(started.code) };
   } catch (err) {
     return failure(err, "start a guest RSVP");
   }
 }
 
-export async function resendGuestRsvpCodeAction(id: string): Promise<Result<{ code?: string }>> {
+export async function resendGuestRsvpCodeAction(handle: string): Promise<Result<{ code?: string }>> {
   try {
     await takeAllowance();
-    const renewed = await renewGuestCode(id);
+    const renewed = await renewGuestCode(handle);
     const failed = await sendCode(renewed.email, renewed.code, renewed.eventTitle, renewed.declined);
     return failed ? { ok: false, error: failed } : { ok: true, ...devCode(renewed.code) };
   } catch (err) {
@@ -61,15 +62,15 @@ export async function resendGuestRsvpCodeAction(id: string): Promise<Result<{ co
   }
 }
 
-export async function confirmGuestRsvpAction(id: string, code: string): Promise<Result> {
+export async function confirmGuestRsvpAction(handle: string, code: string): Promise<Result<{ id: string }>> {
   try {
-    await confirmGuestRsvp(id, code);
+    const id = await confirmGuestRsvp(handle, code);
     const jar = await cookies();
     const ids = [id, ...guestIdsFrom(jar.get(GUEST_COOKIE)?.value).filter((x) => x !== id)].slice(0, 20);
     jar.set(GUEST_COOKIE, ids.join(","), { httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production", maxAge: 60 * 60 * 24 * 365, path: "/" });
     // their confirmation email is queued; send it once the response is out
     after(() => deliverEventNotifications());
-    return { ok: true };
+    return { ok: true, id };
   } catch (err) {
     return failure(err, "confirm a guest RSVP");
   }

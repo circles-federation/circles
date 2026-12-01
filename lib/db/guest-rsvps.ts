@@ -67,10 +67,12 @@ async function settleAnswer(tx: Tx, id: string, declined: boolean): Promise<void
   else await enqueueGuestConfirmation(tx, id);
 }
 
-// a code for this name and address, to be emailed by the caller. An address
-// that's already confirmed for this event is sent one too (it's how they get
-// back to their RSVP), but keeps the name it was confirmed with.
-export async function startGuestRsvp(token: string, name: string, email: string, answer: GuestAnswer = GOING): Promise<{ id: string; code: string; email: string; eventTitle: string; declined: boolean }> {
+/* A code for this name and address, to be emailed by the caller, and the
+   handle it's entered under. An address that's already confirmed for this event
+   is sent one too (it's how they get back to their RSVP), but keeps the name it
+   was confirmed with. Anyone can ask for one with anyone's address, so what
+   comes back must never be the RSVP's id. */
+export async function startGuestRsvp(token: string, name: string, email: string, answer: GuestAnswer = GOING): Promise<{ handle: string; code: string; email: string; eventTitle: string; declined: boolean }> {
   const problem = validateGuest(name, email);
   if (problem) throw new GuestRsvpError(problem);
   const { declined, message } = cleanAnswer(answer);
@@ -90,7 +92,8 @@ export async function startGuestRsvp(token: string, name: string, email: string,
   if ((started?.recent ?? 0) >= STARTS_PER_EVENT_PER_HOUR) throw new GuestRsvpError("Lots of people are RSVPing at once — try again in a little while.");
 
   const code = newCode();
-  const code_ = { codeHash: hashCode(code), codeExpiresAt: new Date(Date.now() + GUEST_CODE_MINUTES * 60_000), codeAttempts: 0, codeSentAt: new Date(), pendingDeclined: declined, pendingMessage: message };
+  const handle = randomUUID();
+  const code_ = { codeHandle: handle, codeHash: hashCode(code), codeExpiresAt: new Date(Date.now() + GUEST_CODE_MINUTES * 60_000), codeAttempts: 0, codeSentAt: new Date(), pendingDeclined: declined, pendingMessage: message };
   const [existing] = await db
     .select({ id: eventGuestRsvps.id })
     .from(eventGuestRsvps)
@@ -102,12 +105,12 @@ export async function startGuestRsvp(token: string, name: string, email: string,
         .values({ id: randomUUID(), eventId: event.id, invitedBy, name: name.trim(), email: address, ...code_ })
         .returning({ id: eventGuestRsvps.id });
   if (!row) throw new GuestRsvpError("Something went wrong — try again in a moment.");
-  return { id: row.id, code, email: address, eventTitle: event.title, declined };
+  return { handle, code, email: address, eventTitle: event.title, declined };
 }
 
 // a fresh code for an RSVP that's waiting on one
-export async function renewGuestCode(id: string): Promise<{ code: string; email: string; eventTitle: string; declined: boolean }> {
-  const [row] = await db.select().from(eventGuestRsvps).where(eq(eventGuestRsvps.id, id));
+export async function renewGuestCode(handle: string): Promise<{ code: string; email: string; eventTitle: string; declined: boolean }> {
+  const [row] = await db.select().from(eventGuestRsvps).where(eq(eventGuestRsvps.codeHandle, handle));
   if (!row || !row.codeHash) throw new GuestRsvpError("That RSVP has expired — start again.");
   const wait = cooldownError(row.codeSentAt);
   if (wait) throw new GuestRsvpError(wait);
@@ -117,23 +120,24 @@ export async function renewGuestCode(id: string): Promise<{ code: string; email:
   await db
     .update(eventGuestRsvps)
     .set({ codeHash: hashCode(code), codeExpiresAt: new Date(Date.now() + GUEST_CODE_MINUTES * 60_000), codeAttempts: 0, codeSentAt: new Date() })
-    .where(eq(eventGuestRsvps.id, id));
+    .where(eq(eventGuestRsvps.id, row.id));
   return { code, email: row.email, eventTitle: event.title, declined: row.pendingDeclined ?? row.declined };
 }
 
 // the emailed code makes the answer count, and shows the guest's first name in
-// the list of who's going, or of who isn't
-export async function confirmGuestRsvp(id: string, code: string): Promise<void> {
+// the list of who's going, or of who isn't. Returns the RSVP's id, for the
+// browser that proved the address to keep.
+export async function confirmGuestRsvp(handle: string, code: string): Promise<string> {
   // the wrong-code count is committed before the refusal is thrown, since
   // throwing inside the transaction would roll the count back
-  const mismatch = await db.transaction(async (tx) => {
-    const [row] = await tx.select().from(eventGuestRsvps).where(eq(eventGuestRsvps.id, id)).for("update");
+  const confirmed = await db.transaction(async (tx) => {
+    const [row] = await tx.select().from(eventGuestRsvps).where(eq(eventGuestRsvps.codeHandle, handle)).for("update");
     if (!row || !row.codeHash) throw new GuestRsvpError("That code has already been used, or has expired — start again.");
     if (row.codeAttempts >= CODE_MAX_ATTEMPTS) throw new GuestRsvpError("Too many wrong codes — send yourself a new one.");
     if (!row.codeExpiresAt || row.codeExpiresAt < new Date()) throw new GuestRsvpError("That code has expired — send yourself a new one.");
     if (!timingSafeEqual(Buffer.from(hashCode(code.trim())), Buffer.from(row.codeHash))) {
-      await tx.update(eventGuestRsvps).set({ codeAttempts: row.codeAttempts + 1 }).where(eq(eventGuestRsvps.id, id));
-      return true;
+      await tx.update(eventGuestRsvps).set({ codeAttempts: row.codeAttempts + 1 }).where(eq(eventGuestRsvps.id, row.id));
+      return null;
     }
     const declined = row.pendingDeclined ?? row.declined;
     await tx
@@ -141,18 +145,20 @@ export async function confirmGuestRsvp(id: string, code: string): Promise<void> 
       .set({
         confirmedAt: row.confirmedAt ?? new Date(),
         codeHash: null,
+        codeHandle: null,
         codeExpiresAt: null,
         declined,
         message: row.pendingDeclined === null ? row.message : row.pendingMessage,
         pendingDeclined: null,
         pendingMessage: null,
       })
-      .where(eq(eventGuestRsvps.id, id));
+      .where(eq(eventGuestRsvps.id, row.id));
     // queued once per guest, so getting back in with a new code isn't news
-    await settleAnswer(tx, id, declined);
-    return false;
+    await settleAnswer(tx, row.id, declined);
+    return row.id;
   });
-  if (mismatch) throw new GuestRsvpError("That code doesn't match — check the email and try again.");
+  if (!confirmed) throw new GuestRsvpError("That code doesn't match — check the email and try again.");
+  return confirmed;
 }
 
 // changing a confirmed answer from the browser that holds its id, which needs
@@ -168,7 +174,8 @@ export async function setGuestAnswer(token: string, id: string, answer: GuestAns
   });
 }
 
-// taking back an RSVP: whoever holds its id (the cookie set on confirming) may
+// taking back an RSVP: whoever holds its id (the cookie set on confirming, and
+// the links in their emails) may
 export async function cancelGuestRsvp(id: string): Promise<void> {
   await db.delete(eventGuestRsvps).where(eq(eventGuestRsvps.id, id));
 }
