@@ -2,7 +2,7 @@
 
 import type { ReactNode } from "react";
 import clsx from "clsx";
-import { EnvelopeIcon, HandRaisedIcon, InboxIcon, InboxStackIcon } from "@heroicons/react/24/outline";
+import { EnvelopeIcon, HandRaisedIcon, InboxIcon, InboxStackIcon, UserGroupIcon } from "@heroicons/react/24/outline";
 import { LinkRow, BOXED_LIST } from "@/components/shared";
 import { fmtDateTime } from "@/lib/format.util";
 import { useCirclesById, useMemberById, useNeedsYou } from "@/lib/hooks";
@@ -34,7 +34,7 @@ function RowIcon({ children, tone = "paper" }: { children: ReactNode; tone?: "fl
 export function NeedsYou() {
   const byId = useCirclesById();
   const memberById = useMemberById();
-  const { reviews, awaitingMe, myInvitations, mineOpen, unreadMessages, count: needed } = useNeedsYou();
+  const { reviews, awaitingMe, myInvitations, mineOpen, unreadMessages, delegatesNeeded, count: needed } = useNeedsYou();
   if (needed === 0 && mineOpen.length === 0) return null;
 
   return (
@@ -54,7 +54,16 @@ export function NeedsYou() {
             href={`/proposals/${p.id}`}
             image={<RowIcon tone="flame"><HandRaisedIcon className="size-5" strokeWidth={2} aria-hidden /></RowIcon>}
             title={proposalTitle(p)}
-            detail={`${byId[p.circleId]?.name ?? "A circle"} · answer by ${fmtDateTime(new Date(p.closesAt))}`}
+            detail={`${p.kind === "coordinating_circle" ? "Federation" : (byId[p.circleId]?.name ?? "A circle")} · answer by ${fmtDateTime(new Date(p.closesAt))}`}
+          />
+        ))}
+        {delegatesNeeded.map(({ circle, federation }) => (
+          <LinkRow
+            key={`delegate-${circle.id}`}
+            href={`/circles/${circle.id}/manage/roles`}
+            image={<RowIcon><UserGroupIcon className="size-5" strokeWidth={2} aria-hidden /></RowIcon>}
+            title="Choose a delegate"
+            detail={`${circle.name}, to ${federation.name}`}
           />
         ))}
         {unreadMessages.map(({ circleId, count }) => (
@@ -84,7 +93,7 @@ export function NeedsYou() {
             href={`/proposals/${p.id}`}
             image={<RowIcon tone="quiet"><HandRaisedIcon className="size-5" strokeWidth={2} aria-hidden /></RowIcon>}
             title={<span className="font-semibold">{proposalTitle(p)}</span>}
-            detail={`Waiting on ${byId[p.circleId]?.name ?? "its circle"} · yours`}
+            detail={`Waiting on ${p.kind === "coordinating_circle" ? "its circles" : (byId[p.circleId]?.name ?? "its circle")} · yours`}
           />
         ))}
       </div>

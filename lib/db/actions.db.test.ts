@@ -47,6 +47,7 @@ const CALLS: Record<string, unknown[]> = {
   withdrawProposalAction: ["x"],
   proposeMessageRemovalAction: [1],
   respondToProposalAction: ["x", "like"],
+  proposeFederationAction: [{ name: "Alliance", tagline: "", parentId: "city", circleId: "council", joinIds: ["the903"] }],
   updateCircleAction: ["council", { about: "Hacked" }],
   sendChatMessageAction: ["council", { body: "hi", mentions: [] }],
   setChatViewingAction: ["client", ["council"]],

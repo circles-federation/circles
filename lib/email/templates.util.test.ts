@@ -219,8 +219,13 @@ describe("proposalEmail", () => {
     expect(mail.html).not.toMatch(raw);
   });
 
+  it("tells of a federation that couldn't go ahead", () => {
+    const federation = { ...base, kind: "coordinating_circle" as const, changes: { name: "Alliance" } };
+    expect(proposalEmail({ ...federation, notice: "lapsed" }).subject).toBe("Not formed: Form Alliance");
+  });
+
   it("has words for each kind of proposal", () => {
-    for (const kind of ["change", "event", "post", "new_circle", "remove_message"] as const) {
+    for (const kind of ["change", "event", "post", "new_circle", "remove_message", "coordinating_circle"] as const) {
       const w = proposalWords({ kind, circleName: "Garden", changes: {} });
       expect(w.made && w.ask && w.passed).toBeTruthy();
     }

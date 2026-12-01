@@ -1,4 +1,4 @@
-import { and, asc, eq, gte, inArray, isNotNull, isNull, lt, lte, ne, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lt, lte, ne, or, sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { db, type Tx } from "./client";
 import {
@@ -15,6 +15,7 @@ import {
   events,
   neighborhoodNotifications,
   neighborhoodPosts,
+  proposalDeciders,
   proposalNotifications,
   proposalResponses,
   pushSubscriptions,
@@ -821,13 +822,33 @@ export async function claimProposalNotifications(limit: number, channel: Notific
       .leftJoin(proposalResponses, and(eq(proposalResponses.proposalId, circleProposals.id), eq(proposalResponses.response, "object")))
       .leftJoin(objector, eq(objector.id, proposalResponses.memberId))
       .where(isDue);
-    return rows.map(({ objectorName, reason, subjectCircleName, ...r }) => ({
-      ...r,
-      ...(subjectCircleName ? { subjectCircleName } : {}),
-      ...(objectorName ? { objectorName } : {}),
-      ...(reason ? { reason } : {}),
-    }));
+    const notices: PendingProposalNotification[] = [];
+    // one at a time: a transaction has a single connection
+    for (const { objectorName, reason, subjectCircleName, ...r } of rows) {
+      notices.push({
+        ...r,
+        ...(subjectCircleName ? { subjectCircleName } : {}),
+        ...(objectorName ? { objectorName } : {}),
+        ...(reason ? { reason } : {}),
+        ...(r.kind === "coordinating_circle" ? await federationNotice(tx, r.proposalId, r.memberId) : {}),
+      });
+    }
+    return notices;
   });
+}
+
+/* A federation is decided by several circles, so its notice speaks of the
+   reader's own: the one still to consent, if there is one. */
+async function federationNotice(tx: Tx, proposalId: string, memberId: number) {
+  const [own] = await tx
+    .select({ circleName: circles.name })
+    .from(proposalDeciders)
+    .innerJoin(circles, eq(circles.id, proposalDeciders.circleId))
+    .innerJoin(circleMembers, and(eq(circleMembers.circleId, proposalDeciders.circleId), eq(circleMembers.memberId, memberId)))
+    .where(and(eq(proposalDeciders.proposalId, proposalId), isNotNull(proposalDeciders.releasedAt)))
+    .orderBy(sql`${proposalDeciders.passedAt} is not null`, desc(proposalDeciders.stage), asc(circles.id))
+    .limit(1);
+  return own ?? {};
 }
 
 const isProposalRow = (n: ProposalKey) =>

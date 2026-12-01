@@ -6,9 +6,10 @@ import { HandRaisedIcon, PlusIcon, XMarkIcon } from "@heroicons/react/24/outline
 import { useBackHandler } from "@/components/providers/back-handler-provider";
 import { useTopBarAction } from "@/components/providers/top-bar-action-provider";
 import { Button, ConfirmModal, DISABLED_FIELD, Eyebrow, FIELD, PageContainer, Select } from "@/components/shared";
-import { CIRCLE_ROLE_LABEL_MAX, builtinRoleDescription, type CircleRoleDraft } from "@/lib/circle-roles.util";
+import { CIRCLE_ROLE_LABEL_MAX, DELEGATE, builtinRoleDescription, delegateOf, type CircleRoleDraft } from "@/lib/circle-roles.util";
+import { circleFederation } from "@/lib/federation.util";
 import { changedFields, checkChanges, hasChanges } from "@/lib/proposals.util";
-import { useMemberById } from "@/lib/hooks";
+import { useDelegateHold, useCirclesById, useMemberById } from "@/lib/hooks";
 import type { Circle, CircleProposal, Member, ProposalChanges } from "@/lib/types";
 import { ConsentNotice, useConsentError } from "./consent-form";
 
@@ -48,7 +49,10 @@ export function CircleRolesPage({ circle: o, circles, memberId, openProposal, on
 
   const proposed = changedFields(o, { roles: rolePairs });
   const dirty = hasChanges(proposed);
-  const locked = !!openProposal;
+  // in a federation a filled Delegate seat passes to someone, never to no one
+  const federated = !!circleFederation(o, useCirclesById());
+  const keepsHolder = (r: RoleRow) => federated && r.builtin && r.label === DELEGATE && delegateOf(o) !== null;
+  const locked = useDelegateHold(o) !== null || !!openProposal;
 
   function updateRole(key: string, patch: Partial<RoleRow>) {
     clearError("roles");
@@ -131,7 +135,7 @@ export function CircleRolesPage({ circle: o, circles, memberId, openProposal, on
                 aria-label={`Member for ${r.label || "new role"}`}
                 className="w-full"
               >
-                <option value="">Unassigned</option>
+                {!keepsHolder(r) && <option value="">Unassigned</option>}
                 {roleMembers.map((m) => (
                   <option key={m.id} value={m.id}>{m.name}</option>
                 ))}

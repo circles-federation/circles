@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useDelegateHold } from "@/lib/hooks";
 import type { ConsentField } from "@/lib/proposals.util";
 import clsx from "clsx";
 import { LockClosedIcon } from "@heroicons/react/24/outline";
@@ -30,13 +31,16 @@ export function useConsentError() {
 /* The top of a page whose changes need the circle's consent (Details,
    Roles): while a change to the circle is open for consent, that it's
    locked and why — a circle decides one change at a time — with the open
-   proposal, the way to it; and an error from the server. That saving
+   proposal, the way to it; for a federation still waiting for delegates, that
+   (useDelegateHold); and an error from the server. That saving
    proposes is said by the top bar's orange Propose button, not here. */
 export function ConsentNotice({ circle, openProposal, memberId, error }: { circle: Circle; openProposal?: CircleProposal; memberId: number; error?: string | null }) {
+  const hold = useDelegateHold(circle);
   // an empty anchor still, so a server error has somewhere to scroll to
-  if (!openProposal && !error) return <div id={TOP_ID} />;
+  if (!openProposal && !hold && !error) return <div id={TOP_ID} />;
   return (
     <div id={TOP_ID} className="mb-6">
+      {hold && <DelegateHold message={hold} />}
       {openProposal && (
         <div className="bg-wash p-4">
           <div className="flex items-center gap-2 font-sans text-base font-extrabold">
@@ -49,7 +53,20 @@ export function ConsentNotice({ circle, openProposal, memberId, error }: { circl
           <ProposalBanner proposal={openProposal} memberId={memberId} className="mt-4 bg-paper" />
         </div>
       )}
-      {error && <p className={clsx("font-sans text-sm font-bold text-danger", openProposal && "mt-3")}>{error}</p>}
+      {error && <p className={clsx("font-sans text-sm font-bold text-danger", (openProposal || hold) && "mt-3")}>{error}</p>}
+    </div>
+  );
+}
+
+// a federation that can't decide anything yet, and who it's waiting for
+export function DelegateHold({ message, className }: { message: string; className?: string }) {
+  return (
+    <div className={clsx("bg-wash p-4", className)}>
+      <div className="flex items-center gap-2 font-sans text-base font-extrabold">
+        <LockClosedIcon className="size-5 shrink-0" strokeWidth={2} aria-hidden />
+        Waiting for delegates
+      </div>
+      <p className="mt-1.5 max-w-[42em] font-serif text-sm leading-normal text-soft">{message}</p>
     </div>
   );
 }

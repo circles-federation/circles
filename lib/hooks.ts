@@ -6,6 +6,7 @@ import { useAppState } from "@/components/providers/app-state-provider";
 import { indexCircles, type CirclesById } from "./circles.util";
 import { hasEnded } from "./events.util";
 import { isPastEvent } from "./format.util";
+import { circlesWithoutDelegate, delegateWaitMessage } from "./federation.util";
 import { awaitingResponse } from "./proposals.util";
 import { currentSubscription, pushPermission, pushSupported, subscribeThisDevice, unsubscribeThisDevice } from "./push-client";
 import type { Circle, CircleInvitation, CircleProposal, CircleResource, CircleTask, Event, Member, ProposalChanges, TaskStatus } from "./types";
@@ -39,24 +40,42 @@ export function useCirclesById(): CirclesById {
   return useMemo(() => indexCircles(circles), [circles]);
 }
 
+// why a federation can't decide anything by consent yet (its circles haven't
+// all chosen a delegate), or null; the server holds to the same
+export function useDelegateHold(circle: Circle): string | null {
+  const circles = useCircles();
+  const waiting = circlesWithoutDelegate(circle, circles);
+  return waiting.length > 0 ? delegateWaitMessage(circle.name, waiting.map((c) => c.name).sort()) : null;
+}
+
 /* What's waiting on the member, for Home's Needs you and the dot on its nav
    tab, so the two can't disagree: an admin's reviews (applications and new
    photos; 0 for everyone else), the proposals waiting on their answer, the
-   invitations sent to them, and the circles whose Inbox has messages they
-   haven't opened (`count` is these four), and, waiting on others, their own
+   invitations sent to them, the circles whose Inbox has messages they haven't
+   opened, and their circles in a federation that have a delegate to choose
+   (`count` is these five), and, waiting on others, their own
    open proposals. Proposals soonest to close first. */
 export function useNeedsYou() {
   const { pendingReviews, invitations, proposals, profile, messages } = useAppState();
+  const byId = useCirclesById();
   const byClosing = (a: CircleProposal, b: CircleProposal) => a.closesAt.localeCompare(b.closesAt);
   const reviews = pendingReviews ?? 0;
-  const awaitingMe = proposals.filter((p) => awaitingResponse(p, profile.id)).sort(byClosing);
+  const awaitingMe = proposals.filter((p) => awaitingResponse(p, profile.id, byId)).sort(byClosing);
   const myInvitations = invitations.filter((i) => i.memberId === profile.id);
   const mineOpen = proposals.filter((p) => p.status === "open" && p.proposerId === profile.id).sort(byClosing);
   // each circle with open messages they haven't read, and how many
   const unread = new Map<string, number>();
   for (const m of messages) if (!m.read && !m.doneAt) unread.set(m.circleId, (unread.get(m.circleId) ?? 0) + 1);
   const unreadMessages = [...unread].map(([circleId, n]) => ({ circleId, count: n }));
-  return { reviews, awaitingMe, myInvitations, mineOpen, unreadMessages, count: reviews + awaitingMe.length + myInvitations.length + unreadMessages.length };
+  // their circles with a federation delegate to choose, unless a change to the
+  // circle, which may be naming one, is already being decided
+  const delegatesNeeded = Object.values(byId).flatMap((federation) =>
+    circlesWithoutDelegate(federation, Object.values(byId))
+      .filter((c) => c.members.includes(profile.id) && !proposals.some((p) => p.kind === "change" && p.status === "open" && (p.subjectCircleId ?? p.circleId) === c.id))
+      .map((circle) => ({ circle, federation }))
+  );
+  const count = reviews + awaitingMe.length + myInvitations.length + unreadMessages.length + delegatesNeeded.length;
+  return { reviews, awaitingMe, myInvitations, mineOpen, unreadMessages, delegatesNeeded, count };
 }
 
 // whether Home has something waiting on the member, for the dot on its nav

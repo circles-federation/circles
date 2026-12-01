@@ -3,7 +3,7 @@ import { db } from "./client";
 import { circleMembers, circleRoles, circles, members } from "./schema";
 import { writeCircleRoles } from "./circle-roles";
 import type { CircleRoleDraft } from "@/lib/circle-roles.util";
-import type { Circle } from "@/lib/types";
+import type { Circle, CircleFeature } from "@/lib/types";
 
 /* Helpers for the *.db.test.ts files, which run against the throwaway
    database lib/test/db-global-setup.ts builds. Lives here because only
@@ -220,4 +220,21 @@ export async function circleEditor(id: string): Promise<{ by: number | null; at:
 // a chat message written this many minutes ago, for the edit window and the rate limit
 export async function ageChatMessage(id: number, minutes: number): Promise<void> {
   await db.execute(sql`update circle_chat_messages set created_at = now() - make_interval(mins => ${minutes}) where id = ${id}`);
+}
+
+export async function archiveCircle(id: string): Promise<void> {
+  await db.execute(sql`update circles set archived_at = now() where id = ${id}`);
+}
+
+export async function setFeatures(id: string, features: CircleFeature[]): Promise<void> {
+  await db.update(circles).set({ features }).where(sql`${circles.id} = ${id}`);
+}
+
+export async function moveCircle(id: string, parentId: string): Promise<void> {
+  await db.execute(sql`update circles set parent_id = ${parentId} where id = ${id}`);
+}
+
+// a member goes from a circle without any of leaveCircle's clean-up
+export async function leave(circleId: string, memberId: number): Promise<void> {
+  await db.execute(sql`delete from circle_members where circle_id = ${circleId} and member_id = ${memberId}`);
 }

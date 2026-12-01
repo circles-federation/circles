@@ -126,3 +126,30 @@ describe("reading who holds what", () => {
     expect(isDelegateOf({}, 1)).toBe(false);
   });
 });
+
+describe("a circle in a federation", () => {
+  it("is accountable whatever its type, so it has a Delegate", () => {
+    expect(circleIsAccountable({ type: "cooperative" }, true)).toBe(true);
+    expect(builtinRolesFor("collective", true)).toEqual(["Secretary", "Leader", "Facilitator", "Delegate"]);
+    expect(isBuiltinRole("delegate", "cooperative", true)).toBe(true);
+    expect(isBuiltinRole("delegate", "cooperative")).toBe(false);
+  });
+  it("keeps its Delegate's holder when its roles are assembled", () => {
+    const roles = assembleCircleRoles([{ label: "Delegate", memberId: 2 }], [1, 2], "cooperative", true);
+    expect(roles.find((r) => r.label === "Delegate")).toEqual({ label: "Delegate", builtin: true, memberId: 2 });
+    expect(assembleCircleRoles([{ label: "Delegate", memberId: 2 }], [1, 2], "cooperative").some((r) => r.label === "Delegate")).toBe(false);
+  });
+  it("may have no delegate until one is chosen, who is one of its members", () => {
+    expect(validateCircleRoles([{ label: "Secretary", memberId: 1 }], [1, 2], "cooperative", true)).toBeNull();
+    expect(validateCircleRoles([{ label: "Delegate", memberId: 2 }], [1, 2], "cooperative", true)).toBeNull();
+    expect(validateCircleRoles([{ label: "Delegate", memberId: 9 }], [1, 2], "cooperative", true)).toMatch(/Only members/);
+  });
+  it("can change its delegate but not leave the role unassigned", () => {
+    expect(validateCircleRoles([{ label: "Delegate", memberId: 1 }], [1, 2], "cooperative", true, 2)).toBeNull();
+    expect(validateCircleRoles([{ label: "Delegate", memberId: null }], [1, 2], "cooperative", true, 2)).toMatch(/not left unassigned/);
+    expect(validateCircleRoles([{ label: "Secretary", memberId: 1 }], [1, 2], "cooperative", true, 2)).toMatch(/not left unassigned/);
+  });
+  it("isn't held to that anywhere else", () => {
+    expect(validateCircleRoles([], [1, 2], "circle", false, 2)).toBeNull();
+  });
+});

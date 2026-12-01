@@ -127,6 +127,7 @@ export function proposalPush(d: {
   const url = `/proposals/${d.proposalId}`;
   const tag = `proposal-${d.proposalId}`;
   if (d.notice === "opened") return message(`Proposal: ${title}`, `${d.circleName} · from ${d.proposerName}. Respond by ${fmtDateTime(d.closesAt)}.`, url, tag);
+  if (d.notice === "lapsed") return message(`Not formed: ${title}`, "A circle could no longer join. It can be proposed again.", url, tag);
   if (d.notice === "objected") return message(`Objected: ${title}`, `${d.objectorName ?? "A member"}${event ? ", so it won't be held" : ""}: ${d.reason ?? "objected"}`, url, tag);
   return message(`Passed: ${title}`, `No one objected, so ${proposalWords(d).passed}.`, url, tag);
 }

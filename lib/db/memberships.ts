@@ -5,7 +5,7 @@ import { unassignMessagesFromCircle } from "./messages";
 import { circleInvitations, circleMembers, circleRoles, circles } from "./schema";
 import { unassignFromCircle } from "./tasks";
 import { DELEGATE } from "@/lib/circle-roles.util";
-import { circleCanHaveCircles } from "@/lib/circles.util";
+import { circleSeatsDelegates } from "@/lib/circles.util";
 
 const children = alias(circles, "children");
 
@@ -21,19 +21,33 @@ export async function dropMembership(tx: Tx, memberId: number, circleId: string)
   await unassignFromCircle(tx, memberId, circleId);
   await unassignMessagesFromCircle(tx, memberId, circleId);
   const [remaining] = await tx.select({ id: circleMembers.memberId }).from(circleMembers).where(eq(circleMembers.circleId, circleId)).limit(1);
-  if (!remaining) {
-    await tx.update(circles).set({ archivedAt: new Date() }).where(eq(circles.id, circleId));
-    await tx.delete(circleInvitations).where(eq(circleInvitations.circleId, circleId));
-  }
+  // a federation with circles still in it waits for their delegates instead
+  const archived = !remaining && !(await isFederationWithCircles(tx, circleId));
+  if (archived) await archive(tx, circleId);
   // a role of theirs here may have been its Delegate, and an archived circle
   // sends no one up
   await syncDelegate(tx, circleId);
-  return { archived: !remaining };
+  return { archived };
+}
+
+async function archive(tx: Tx, circleId: string): Promise<void> {
+  await tx.update(circles).set({ archivedAt: new Date() }).where(eq(circles.id, circleId));
+  await tx.delete(circleInvitations).where(eq(circleInvitations.circleId, circleId));
+}
+
+async function isFederationWithCircles(tx: Tx, circleId: string): Promise<boolean> {
+  const [row] = await tx
+    .select({ id: children.id })
+    .from(children)
+    .innerJoin(circles, eq(circles.id, children.parentId))
+    .where(and(eq(circles.id, circleId), eq(circles.type, "federation"), isNull(children.archivedAt)))
+    .limit(1);
+  return !!row;
 }
 
 /* A circle started inside another (lib/circles.util.ts's
-   circleCanHaveCircles) sends its delegate up, as a full member of that
-   circle, so it decides alongside its members. Their membership there is
+   circleCanHaveCircles), or inside a federation, sends its delegate up, as a
+   full member of that circle, so it decides alongside its members. Their membership there is
    kept in step with the Delegate roles here alone: a delegate who isn't a
    member already is made one, marked as there for a circle they speak for
    (`delegate_for`), and goes again (dropMembership) once they speak for none
@@ -55,7 +69,7 @@ async function settleDelegates(tx: Tx, parentId: string): Promise<void> {
   const [parent] = await tx.select().from(circles).where(eq(circles.id, parentId)).for("update");
   if (!parent) return;
   const delegates = new Map<number, string[]>();
-  if (circleCanHaveCircles(parent) && !parent.archivedAt) {
+  if (circleSeatsDelegates(parent) && !parent.archivedAt) {
     const held = await tx
       .select({ memberId: circleRoles.memberId, childId: children.id })
       .from(circleRoles)
@@ -69,7 +83,11 @@ async function settleDelegates(tx: Tx, parentId: string): Promise<void> {
     .where(and(eq(circleMembers.circleId, parentId), isNotNull(circleMembers.delegateFor)));
   for (const seat of seats) {
     const speaksFor = delegates.get(seat.memberId);
-    if (!speaksFor) await dropMembership(tx, seat.memberId, parentId);
+    // someone this circle has since made its delegate to a federation stays,
+    // as a member in their own right: that seat can't be left empty
+    if (!speaksFor && (await isDelegateToFederation(tx, seat.memberId, parentId))) {
+      await tx.update(circleMembers).set({ delegateFor: null }).where(and(eq(circleMembers.circleId, parentId), eq(circleMembers.memberId, seat.memberId)));
+    } else if (!speaksFor) await dropMembership(tx, seat.memberId, parentId);
     // still a delegate, but for another of its circles than the one marked
     else if (!speaksFor.includes(seat.delegateFor!)) {
       await tx.update(circleMembers).set({ delegateFor: speaksFor[0]! }).where(and(eq(circleMembers.circleId, parentId), eq(circleMembers.memberId, seat.memberId)));
@@ -84,4 +102,19 @@ async function settleDelegates(tx: Tx, parentId: string): Promise<void> {
       .values(toSeat.map(([memberId, speaksFor]) => ({ circleId: parentId, circleType: parent.type, memberId, delegateFor: speaksFor[0]! })))
       .onConflictDoNothing();
   }
+  // a federation none of whose circles is left is over
+  if (parent.type === "federation" && !parent.archivedAt) {
+    const [child] = await tx.select({ id: children.id }).from(children).where(and(eq(children.parentId, parentId), isNull(children.archivedAt))).limit(1);
+    if (!child) await archive(tx, parentId);
+  }
+}
+
+async function isDelegateToFederation(tx: Tx, memberId: number, circleId: string): Promise<boolean> {
+  const [row] = await tx
+    .select({ id: circleRoles.id })
+    .from(circleRoles)
+    .innerJoin(children, eq(children.id, circleRoles.circleId))
+    .innerJoin(circles, eq(circles.id, children.parentId))
+    .where(and(eq(children.id, circleId), eq(circles.type, "federation"), eq(circleRoles.builtin, true), eq(circleRoles.label, DELEGATE), eq(circleRoles.memberId, memberId)));
+  return !!row;
 }

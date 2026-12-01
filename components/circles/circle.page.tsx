@@ -13,11 +13,12 @@ import { useAppState } from "@/components/providers/app-state-provider";
 import { useTopBarMenu } from "@/components/providers/top-bar-action-provider";
 import { fmtEditDate, parseDay } from "@/lib/format.util";
 import { isDelegateOf, rolesHeldBy } from "@/lib/circle-roles.util";
-import { circleCanHoldMeetings, circleChildren, circleHasInbox, circleHasPublicWiki, circleHasTasks, circleHasWiki, isCircleAudience, type CircleSection } from "@/lib/circles.util";
-import { useCirclesById, useMemberById } from "@/lib/hooks";
+import { circleCanHoldMeetings, circleCanInvite, circleChildren, circleHasInbox, circleHasPublicWiki, circleHasTasks, circleHasWiki, isCircleAudience, type CircleSection } from "@/lib/circles.util";
+import { useCirclesById, useMemberById, useDelegateHold } from "@/lib/hooks";
 import type { Circle, CircleInvitation, CircleResource, CircleTask, Event, Member } from "@/lib/types";
 import { isPhoneWidth } from "@/lib/viewport";
 import { shareOrCopy } from "@/lib/share";
+import { DelegateHold } from "./consent-form";
 import { ProposalBanner } from "./proposal-banner";
 import { openProposalsFor } from "@/lib/proposals.util";
 
@@ -71,6 +72,8 @@ export function CirclePage({ circle: c, section, isMember, lastEditor, lastEdite
     .filter((e) => e.circleId === c.id || e.hostCircleId === c.id)
     .sort((a, b) => parseDay(a.date).getTime() - parseDay(b.date).getTime());
   const hasTasks = circleHasTasks(c);
+  // a federation still waiting for delegates, which can't decide or hold anything
+  const hold = useDelegateHold(c);
   // writing to it in the app: while its Inbox is on, for anyone outside it
   const canWrite = circleHasInbox(c) && !isMember;
   /* Posting on the bulletin and adding a task are in the top bar's menu, so
@@ -107,10 +110,10 @@ export function CirclePage({ circle: c, section, isMember, lastEditor, lastEdite
           { label: "Manage circle", href: `/circles/${c.id}/manage`, icon: Cog6ToothIcon },
           { label: "Post on bulletin", icon: PlusIcon, onSelect: startAdding },
           ...(hasTasks ? [{ label: "New task", icon: CheckCircleIcon, onSelect: startAddingTask }] : []),
-          { label: "Invite", icon: UserPlusIcon, onSelect: startInviting },
-          { label: "New event", icon: CalendarIcon, onSelect: onNewEvent },
+          ...(circleCanInvite(c) ? [{ label: "Invite", icon: UserPlusIcon, onSelect: startInviting }] : []),
+          ...(hold ? [] : [{ label: "New event", icon: CalendarIcon, onSelect: onNewEvent }]),
           // a meeting of this circle, where it can hold one (a group once it switches them on)
-          ...(circleCanHoldMeetings(c) ? [{ label: "New meeting", href: `/events/new?kind=meeting&circle=${c.id}`, icon: UserGroupIcon }] : []),
+          ...(circleCanHoldMeetings(c) && !hold ? [{ label: "New meeting", href: `/events/new?kind=meeting&circle=${c.id}`, icon: UserGroupIcon }] : []),
         ]
       : []),
     ...(circleHasPublicWiki(c) ? [{ label: "Share wiki", icon: ArrowUpTrayIcon, onSelect: () => void shareWiki() }] : []),
@@ -118,6 +121,9 @@ export function CirclePage({ circle: c, section, isMember, lastEditor, lastEdite
 
   return (
     <PageContainer size="wide">
+      {/* under the masthead on the Wiki, and above every other section */}
+      {hold && section !== "wiki" && <DelegateHold message={hold} className="mb-6" />}
+
       {section === "bulletin" && (
         <SectionGroup>
           <Section className="pt-0">
@@ -169,6 +175,7 @@ export function CirclePage({ circle: c, section, isMember, lastEditor, lastEdite
       {section === "wiki" && (
         <CircleWiki
           circle={c}
+          {...(hold ? { notice: <DelegateHold message={hold} className="mt-6" /> } : {})}
           {...(parent ? { parent: { name: parent.name, onOpen: () => onOpenCircle(parent) } } : {})}
           lastEdited={
             lastEditor && (

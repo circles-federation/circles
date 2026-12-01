@@ -26,6 +26,8 @@ interface CircleWikiProps {
   // writing to it, while its Inbox is on: in the app for anyone outside it,
   // and on its public page for anyone at all
   writeHref?: string;
+  // something the app has to say about it, under its masthead
+  notice?: ReactNode;
 }
 
 /* A circle's wiki: its masthead (what it is, where it sits, its tagline),
@@ -35,7 +37,7 @@ interface CircleWikiProps {
    circle page's Wiki section and its public page (/wiki/[id]) both draw it,
    the app adding who last edited it. Needs no member
    or app state, so it works for someone signed out. */
-export function CircleWiki({ circle: c, parent, lastEdited, subCircles, writeHref }: CircleWikiProps) {
+export function CircleWiki({ circle: c, parent, lastEdited, subCircles, writeHref, notice }: CircleWikiProps) {
   const websiteUrl = c.website ? circleWebsiteUrl(c.website) : null;
   const contact = c.contact ? circleContact(c.contact) : null;
   const ruled = c.facts.length === 0;
@@ -59,6 +61,8 @@ export function CircleWiki({ circle: c, parent, lastEdited, subCircles, writeHre
         <p className="mt-4 font-serif text-xl text-body italic">{c.tagline}</p>
         {lastEdited}
       </div>
+
+      {notice}
 
       {/* its quick facts right under the masthead, each a solid card on the
           same grey as a tag, a gap between them: its own label is its heading */}

@@ -673,7 +673,15 @@ export function proposalEmail(d: ProposalEmailData): Body {
           `${d.proposerName} proposes ${ask}. Say whether you like it, accept it, or object, by ${deadline}. If no one objects, it's ${made} then.`,
           "Respond",
         ]
-      : d.notice === "objected"
+                : d.notice === "lapsed"
+            ? [
+                `Not formed: ${title}`,
+                `Withdrawn · ${d.circleName}`,
+                INK,
+                `${d.proposerName}'s proposal was withdrawn automatically: a circle could no longer join, so ${d.changes.name ?? "the federation"} won't be formed. It can be proposed again.`,
+                "View proposal",
+              ]
+            : d.notice === "objected"
         ? [
             `Objection: ${title}`,
             `Objected · ${d.circleName}`,
@@ -726,6 +734,10 @@ export function proposalWords(d: Pick<ProposalEmailData, "kind" | "circleName" |
     const inside = d.changes.delegateId !== undefined;
     const ask = inside ? `starting ${name}, one of ${d.circleName}'s circles, which needs its members' consent` : `starting ${name}, a Circle in ${d.circleName}, which needs the consent of everyone who lives there`;
     return { made: "started", ask, passed: `${name} has been started` };
+  }
+  if (d.kind === "coordinating_circle") {
+    const name = d.changes.name ?? "a federation";
+    return { made: "formed", ask: `forming ${name}, a federation of circles including ${d.circleName}, which needs each circle's members' consent`, passed: `${name} has been formed. Each circle now chooses its delegate on its Roles page` };
   }
   if (d.subjectCircleName) {
     return { made: "made", ask: `a change to ${d.subjectCircleName}, which needs the consent of its members and of everyone in ${d.circleName}`, passed: `the change has been made to ${d.subjectCircleName}` };

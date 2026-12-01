@@ -15,7 +15,8 @@ export default function Page() {
   // (getProposalsForMember), so to anyone else it doesn't exist
   const proposal = proposals.find((p) => p.id === id);
   const circle = proposal && circles.find((c) => c.id === proposal.circleId);
-  if (!proposal || !circle) notFound();
+  // a federation's other circles still see it after the proposing one is gone
+  if (!proposal || (!circle && proposal.kind !== "coordinating_circle")) notFound();
   // an event proposal: its event, while it exists, and withdrawing it
   const event = proposal.eventId ? events.find((e) => e.id === proposal.eventId) : undefined;
   // the circle a neighborhood's change is about, or the one a new Circle became
@@ -27,33 +28,34 @@ export default function Page() {
   // by proposing, whether or not they live there
   const deciders =
     proposal.kind === "change" && subject
-      ? [...new Set([...subject.members, ...circle.members])]
+      ? [...new Set([...subject.members, ...circle!.members])]
       : proposal.kind === "new_circle"
-        ? [...new Set([proposal.proposerId, ...circle.members])]
-        : circle.members;
+        ? [...new Set([proposal.proposerId, ...circle!.members])]
+        : (circle?.members ?? []);
   const explainer =
-    proposal.kind === "remove_message"
+    proposal.kind === "coordinating_circle"
+      ? `${circle ? `${circle.name} consents first, then each other circle` : "Each circle consents in turn"}. Once it's formed, each chooses its delegate.`
+      : proposal.kind === "remove_message"
       ? "Until this is decided the message is collapsed in the chat as under review. If it passes it's removed for everyone; otherwise it stays as it was."
       : proposal.kind === "post"
       ? "Once its members consent, it goes on the neighborhood's bulletin for everyone who lives there."
       : proposal.kind === "new_circle"
-        ? circle.type === "neighborhood"
-          ? `A Circle can post to ${circle.name}'s bulletin, so everyone who lives there decides whether it starts.`
-          : `It would be one of ${circle.name}'s circles, deciding its own work and sending its delegate to decide with ${circle.name}'s members.`
+        ? circle!.type === "neighborhood"
+          ? `A Circle can post to ${circle!.name}'s bulletin, so everyone who lives there decides whether it starts.`
+          : `It would be one of ${circle!.name}'s circles, deciding its own work and sending its delegate to decide with ${circle!.name}'s members.`
         : proposal.kind === "change" && subject
-          ? `A Circle in ${circle.name} can post to its bulletin, so everyone who lives there decides this with ${subject.name}'s members.`
+          ? `A Circle in ${circle!.name} can post to its bulletin, so everyone who lives there decides this with ${subject.name}'s members.`
           : undefined;
 
   return (
     <ProposalPage
       proposal={proposal}
-      circle={circle}
+      {...(circle ? { circle, onOpenCircle: () => nav.openCircle(circle) } : {})}
       deciders={deciders}
       {...(explainer ? { explainer } : {})}
-      {...(proposal.kind === "remove_message" ? { onOpenChat: () => router.push(`/circles/${circle.id}/chat`) } : {})}
-      {...(proposal.kind === "new_circle" && proposal.status === "passed" && subject ? { onOpenStarted: () => nav.openCircle(subject) } : {})}
+      {...(proposal.kind === "remove_message" ? { onOpenChat: () => router.push(`/circles/${proposal.circleId}/chat`) } : {})}
+      {...((proposal.kind === "new_circle" || proposal.kind === "coordinating_circle") && proposal.status === "passed" && subject ? { onOpenStarted: () => nav.openCircle(subject) } : {})}
       memberId={profile.id}
-      onOpenCircle={() => nav.openCircle(circle)}
       onOpenMember={(m) => nav.openMember(m)}
       onRespond={(response, reason) => respondToProposal(proposal.id, response, reason)}
       {...(event ? { onOpenEvent: () => nav.openEvent(event) } : {})}
@@ -63,7 +65,7 @@ export default function Page() {
         : proposal.kind === "post" && proposal.postId && open
           ? { onWithdraw: () => removeNeighborhoodPost(proposal.postId!) }
           : // a change or a new Circle: its proposer's to take back
-            (proposal.kind === "change" || proposal.kind === "new_circle" || proposal.kind === "remove_message") && open && proposal.proposerId === profile.id
+            (proposal.kind === "change" || proposal.kind === "new_circle" || proposal.kind === "remove_message" || proposal.kind === "coordinating_circle") && open && proposal.proposerId === profile.id
             ? { onWithdraw: () => withdrawProposal(proposal.id) }
             : {})}
     />

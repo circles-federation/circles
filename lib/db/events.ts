@@ -5,6 +5,7 @@ import { UserFacingError } from "./errors";
 import { circleMembers, circleRoles, circles, eventAgendaItems, eventGuestRsvps, eventNotifications, eventRsvps, eventSeries, eventVotes, events, roleMembers, roles } from "./schema";
 import { groupBy } from "./util";
 import { confirmedGuestCount, enqueueGuestCancellations, enqueueGuestUpdates } from "./guest-notifications";
+import { federationHold } from "./federations";
 import { openEventProposal, withdrawEventProposal } from "./proposals";
 import { enqueueCancellationNotifications, enqueueEventNotifications, enqueueProposalApprovalNotifications, enqueueUpdateNotifications, enqueueSlotWarnings, wallClock, withdrawEventNotifications, withdrawReminders, withdrawSlotWarnings } from "./notifications";
 import { circleCanHoldMeetings, circleIsPrivate, hostCanShowTo, isGroup } from "@/lib/circles.util";
@@ -414,6 +415,10 @@ export async function createEvent(memberId: number, draft: EventDraft): Promise<
   const host = draft.hostCircleId ? await assertCanHost(viewer, draft.hostCircleId, draft.circleId) : null;
   if (draft.kind === "meeting" && isRoot) throw new EventError("A meeting needs a circle with its own members — pick a neighborhood or one of your circles.");
   if (draft.kind === "meeting" && !canHoldMeetings) throw new EventError("This circle hasn't turned on meetings — post an ordinary event to it instead.");
+  // the circle that would decide it, or hold it
+  const deciding = draft.hostCircleId ?? (draft.kind === "meeting" ? draft.circleId : null);
+  const hold = deciding ? await federationHold(db, deciding) : null;
+  if (hold) throw new EventError(hold);
   // a meeting held by anyone holding a role in its circle is scheduled
   // outright; every other meeting, and every event a circle hosts, is
   // proposed to that circle for its members' consent (lib/db/proposals.ts)

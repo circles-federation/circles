@@ -12,7 +12,7 @@ import { Avatar, Button, ConfirmModal, EmptyState, TextArea, useToast } from "@/
 import { GhostIconButton } from "@/components/shared/ghost-icon-button";
 import { IconButtonCircle } from "@/components/shared/icon-button-circle";
 import { canEditChat, highlightMentions, matchMentions, mentionAt, mentionsIn, type MentionTarget } from "@/lib/chat.util";
-import { useClock, useMemberById, useMembers } from "@/lib/hooks";
+import { useClock, useMemberById, useMembers, useDelegateHold } from "@/lib/hooks";
 import { messageHtml, messageWhen } from "@/lib/messages.util";
 import type { ChatMessage, Circle, Member } from "@/lib/types";
 import { FOOT_SLOT_ID, isInstalledApp, isPhoneWidth } from "@/lib/viewport";
@@ -90,6 +90,7 @@ export function ChatSection({ circle }: { circle: Circle }) {
   // the message whose actions are showing, if any: tapping a bubble opens them, and
   // a tap anywhere else or Escape puts them away
   const [selectedId, setSelectedId] = useState<number | null>(null);
+  const held = useDelegateHold(circle) !== null;
   useEffect(() => {
     if (selectedId === null) return;
     const away = (e: PointerEvent) => {
@@ -153,6 +154,7 @@ export function ChatSection({ circle }: { circle: Circle }) {
                         key={m.id}
                         message={m}
                         circleName={circle.name}
+                        removalHeld={held}
                         mentioned={m.mentions.flatMap((id) => memberById(id)?.name ?? [])}
                         you={profile.name}
                         selected={selectedId === m.id}
@@ -209,6 +211,8 @@ function runsOf(messages: ChatMessage[]): ChatMessage[][] {
 }
 
 interface ChatRowProps {
+  // a federation still waiting for delegates can't decide a removal
+  removalHeld: boolean;
   message: ChatMessage;
   circleName: string;
   mentioned: string[];
@@ -226,7 +230,7 @@ const TRAY_BUTTON = "hit flex cursor-pointer items-center gap-1.5 border-0 bg-tr
    the row: Edit and Delete for yours (Edit for a while), Propose removal for
    anyone else's, and a quiet "Edited" at the right. One strip is open at a
    time (ChatSection holds which); a tap elsewhere or Escape puts it away. */
-function ChatRow({ message: m, circleName, mentioned, you, selected, onSelect }: ChatRowProps) {
+function ChatRow({ message: m, circleName, removalHeld, mentioned, you, selected, onSelect }: ChatRowProps) {
   const { edit, remove } = useChat();
   const { profile, proposals, proposeMessageRemoval } = useAppState();
   const router = useRouter();
@@ -243,7 +247,7 @@ function ChatRow({ message: m, circleName, mentioned, you, selected, onSelect }:
   const mine = m.authorId !== undefined && m.authorId === profile.id;
   const canEdit = mine && !m.deletedAt && !underReview && now !== null && canEditChat(m.createdAt, now);
   const canDelete = mine && !m.deletedAt;
-  const canPropose = !mine && !m.deletedAt && !underReview;
+  const canPropose = !mine && !m.deletedAt && !underReview && !removalHeld;
   const hasActions = canEdit || canDelete || canPropose;
 
   async function save() {
