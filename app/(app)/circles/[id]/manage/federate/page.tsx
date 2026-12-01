@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import { notFound, useRouter } from "next/navigation";
 import { NewFederationPage } from "@/components/circles/new-federation.page";
 import { useAppState } from "@/components/providers/app-state-provider";
@@ -15,15 +16,22 @@ export default function Page() {
   const goBack = useGoBack();
   const { showToast } = useToast();
   const { circle } = useManagedCircle()!;
-  if (federationRefusal(circle, indexCircles(circles))) notFound();
+  // set while proposing: one formed at once moves the circle into it before
+  // this page has gone, and that moment shouldn't read as a 404
+  const [proposing, setProposing] = useState(false);
+  if (!proposing && federationRefusal(circle, indexCircles(circles))) notFound();
 
   return (
     <NewFederationPage
       circle={circle}
       circles={circles}
       onPropose={async (input) => {
+        setProposing(true);
         const result = await proposeFederation(input);
-        if (!result.ok) return result;
+        if (!result.ok) {
+          setProposing(false);
+          return result;
+        }
         // replace, not push: the form is done with. With no one else to ask
         // it's formed already
         const { status, subjectCircleId, id } = result.proposal;

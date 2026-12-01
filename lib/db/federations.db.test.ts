@@ -15,7 +15,7 @@ import {
   respondToProposal,
   withdrawProposal,
 } from "./proposals";
-import { addCircle, addMember, archiveCircle, circleArchived, join, leave, moveCircle, proposalNotices, resetDb, roleHolder, seatIn, setRoles } from "./testing";
+import { addCircle, addMember, archiveCircle, circleArchived, join, leave, moveCircle, setFeatures, giveRole, proposalNotices, resetDb, roleHolder, seatIn, setRoles } from "./testing";
 
 const NOW = new Date("2026-11-05T12:00:00-05:00");
 const later = (ms: number) => vi.setSystemTime(new Date(NOW.getTime() + ms));
@@ -99,6 +99,54 @@ describe("proposing a federation", () => {
     expect(p.deciders?.[1]?.releasedAt).toBeDefined();
     expect(await seenBy(3)).toEqual([p.id]);
     expect(await proposalNotices(p.id, "opened")).toEqual([3, 4]);
+  });
+});
+
+describe("a federation with no one left to ask", () => {
+  it("forms at once when the proposer is the only member of every circle", async () => {
+    for (const id of ["solo", "other-solo"]) {
+      await addCircle(id, { type: "cooperative", parentId: "city", name: id });
+      await join(id, 7);
+    }
+    const p = await proposeFederation(7, input({ circleId: "solo", joinIds: ["other-solo"] }));
+    expect(p.status).toBe("passed");
+    expect((await getCircleById("other-solo"))?.parentId).toBe(p.subjectCircleId);
+  });
+
+  it("forms as soon as the first circle passes, when everyone asked next has already answered", async () => {
+    await addCircle("same", { type: "cooperative", parentId: "city", name: "Same" });
+    await join("same", 1, 2);
+    const { id } = await proposeFederation(1, input({ joinIds: ["same"] }));
+    const { proposal } = await respondToProposal(2, id, "like");
+    expect(proposal.status).toBe("passed");
+  });
+});
+
+describe("a circle that can't choose a delegate", () => {
+  it("can't be proposed with Roles switched off", async () => {
+    await setFeatures("grocery", ["wiki"]);
+    await expect(proposeFederation(1, input())).rejects.toThrow(/roles are switched off/);
+  });
+
+  it("lapses the proposal if it switches them off before it forms", async () => {
+    const id = await released();
+    await respondToProposal(3, id, "like");
+    await setFeatures("grocery", ["wiki"]);
+    const { proposal } = await respondToProposal(4, id, "like");
+    expect(proposal.status).toBe("withdrawn");
+    expect(proposal.lapsed).toBe(true);
+  });
+});
+
+describe("a Delegate held before joining", () => {
+  it("is dropped, so the circle chooses one as the others do", async () => {
+    await giveRole("grocery", "Delegate", 4);
+    const id = await released();
+    await respondToProposal(3, id, "like");
+    const { proposal } = await respondToProposal(4, id, "like");
+    expect(await roleHolder("grocery", "Delegate")).toBeUndefined();
+    await expect(createProposal(3, "grocery", { roles: [{ label: "Secretary", memberId: 3 }] })).resolves.toBeDefined();
+    expect((await getCircleById(proposal.subjectCircleId!))?.members).toEqual([]);
   });
 });
 

@@ -3,7 +3,7 @@ import { db } from "./client";
 import { circleMembers, circleRoles, circles, members } from "./schema";
 import { writeCircleRoles } from "./circle-roles";
 import type { CircleRoleDraft } from "@/lib/circle-roles.util";
-import type { Circle } from "@/lib/types";
+import type { Circle, CircleFeature } from "@/lib/types";
 
 /* Helpers for the *.db.test.ts files, which run against the throwaway
    database lib/test/db-global-setup.ts builds. Lives here because only
@@ -224,6 +224,10 @@ export async function ageChatMessage(id: number, minutes: number): Promise<void>
 
 export async function archiveCircle(id: string): Promise<void> {
   await db.execute(sql`update circles set archived_at = now() where id = ${id}`);
+}
+
+export async function setFeatures(id: string, features: CircleFeature[]): Promise<void> {
+  await db.update(circles).set({ features }).where(sql`${circles.id} = ${id}`);
 }
 
 export async function moveCircle(id: string, parentId: string): Promise<void> {

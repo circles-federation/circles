@@ -1,4 +1,4 @@
-import { DELEGATE } from "./circle-roles.util";
+import { DELEGATE, circleHasRoles } from "./circle-roles.util";
 import { CIRCLE_NAME_MAX, CIRCLE_TAGLINE_MAX, indexCircles, isCircleMember, parentCircleOptions, type CirclesById } from "./circles.util";
 import type { Circle, CircleProposal, CircleType, ConsentResponse, DeciderStage, ProposalDecider, ProposalLine } from "./types";
 
@@ -15,7 +15,7 @@ export const FEDERATABLE_TYPES: readonly CircleType[] = ["collective", "cooperat
 export const MIN_FEDERATION_CIRCLES = 2;
 export const MAX_FEDERATION_CIRCLES = 20;
 // where a circle is, which is all these rules need to know of it
-type Placed = Pick<Circle, "type" | "parentId">;
+type Placed = Pick<Circle, "type" | "parentId" | "features">;
 
 // the federation this circle sits directly inside, if it does
 export function circleFederation<T extends Placed>(circle: Pick<Circle, "parentId">, byId: Record<string, T>): T | null {
@@ -34,6 +34,8 @@ export function federationRefusal(candidate: Placed, byId: Record<string, Placed
   if (candidate.parentId === null) return "The whole city";
   if (!FEDERATABLE_TYPES.includes(candidate.type)) return "Only collectives and co-ops";
   if (circleIsInFederation(candidate, byId)) return "Already in a federation";
+  // it has to be able to choose a delegate
+  if (!circleHasRoles(candidate)) return "Roles are switched off";
   return null;
 }
 

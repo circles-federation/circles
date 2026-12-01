@@ -11,6 +11,7 @@ import { useBackHandler } from "@/components/providers/back-handler-provider";
 import { useTopBarAction } from "@/components/providers/top-bar-action-provider";
 import { Avatar, Button, ConfirmModal, Eyebrow, Input, Label, MenuRow, PageContainer, FederationExplorerField, Select, SettingRow, SettingRows, useFederationExplorer, TextArea } from "@/components/shared";
 import { audienceLabel, circleCanHoldMeetings, circlesForAudience, circlesForMember, indexCircles, isCircleMember, memberCirclesWithPaths, hostCanShowTo, circleIsPrivate, isRootCircle, isWithinCircle } from "@/lib/circles.util";
+import { circlesWithoutDelegate } from "@/lib/federation.util";
 import { approvingRole } from "@/lib/circle-roles.util";
 import { DEFAULT_REMINDERS, REMINDERS, attendeeIds, availableReminders, defaultReminders, defaultEventTimes, endAfterStartMoves, remindersSummary, validateEventDraft, type EventDetails, type EventDraft, type RoleDraft, type SeriesScope } from "@/lib/events.util";
 import { isPastEvent } from "@/lib/format.util";
@@ -93,15 +94,17 @@ export function EventFormPage(props: EventFormPageProps) {
   const byId = indexCircles(circles);
   const rank = (c: Circle) => (c.id === profile.homeCircleId ? 0 : isRootCircle(c) ? 2 : 1);
   const postable = circlesForAudience(profile.id, circles).sort((x, y) => rank(x) - rank(y));
+  // a federation still waiting for delegates holds no meetings or events of its own
+  const waiting = (c: Circle) => circlesWithoutDelegate(c, circles).length > 0;
   // only a circle they could pick as host themselves (see hostChoices below)
   const requestedHost = mode === "create" && props.initialHostCircleId ? byId[props.initialHostCircleId] : undefined;
-  const initialHost = requestedHost && !isRootCircle(requestedHost) && isCircleMember(requestedHost, profile.id) ? requestedHost : undefined;
+  const initialHost = requestedHost && !isRootCircle(requestedHost) && !waiting(requestedHost) && isCircleMember(requestedHost, profile.id) ? requestedHost : undefined;
   // only a circle they could pick themselves
   const requestedCircle = mode === "create" && props.initialCircleId ? postable.find((c) => c.id === props.initialCircleId) : undefined;
   // opened as a meeting: started as switching to the Meeting tab leaves it
   // (see changeType), titled "Meeting", in a circle that can hold one: the
   // one it was opened from (a circle page's New meeting), or the first
-  const holdsMeetings = (c: Circle) => !isRootCircle(c) && circleCanHoldMeetings(c);
+  const holdsMeetings = (c: Circle) => !isRootCircle(c) && circleCanHoldMeetings(c) && !waiting(c);
   const startsAsMeeting = mode === "create" && props.initialKind === "meeting";
   const firstMeetingCircle = requestedCircle && holdsMeetings(requestedCircle) ? requestedCircle : postable.find(holdsMeetings);
 
@@ -206,10 +209,9 @@ export function EventFormPage(props: EventFormPageProps) {
   // a meeting needs a roster of members to consent, and the city's is
   // implicit — so meetings can't be held in it; nor in a group, which can't
   // hold one (see circleCanHoldMeetings)
-  const canHoldMeeting = (c: Circle) => !isRootCircle(c) && circleCanHoldMeetings(c);
   const circleChoices = mode === "edit"
     ? (byId[initialValues.circleId] ? [byId[initialValues.circleId]!] : [])
-    : postable.filter((c) => !gov || canHoldMeeting(c));
+    : postable.filter((c) => !gov || holdsMeetings(c));
   const circle = byId[circleId];
   // a circle can only host if it has members of its own — the city's roster is
   // implicit, so it isn't offered — and only an event shown to itself or to a
@@ -217,7 +219,7 @@ export function EventFormPage(props: EventFormPageProps) {
   const parentOf = (id: string) => byId[id]?.parentId;
   const hostChoices = mode === "edit"
     ? (hostCircle ? [hostCircle] : [])
-    : circlesForMember(profile.id, circles).filter((c) => !isRootCircle(c) && hostCanShowTo(c, circleId, parentOf));
+    : circlesForMember(profile.id, circles).filter((c) => !isRootCircle(c) && !waiting(c) && hostCanShowTo(c, circleId, parentOf));
 
   // every circle can be browsed in the explorer; the rest say why they can't be chosen
   // only the member's own circles (and the way down to them), not the whole federation
@@ -232,6 +234,7 @@ export function EventFormPage(props: EventFormPageProps) {
       if (circleChoices.some((x) => x.id === c.id)) return null;
       if (gov && isRootCircle(c)) return "A meeting can't be held citywide";
       if (gov && !circleCanHoldMeetings(c)) return "Its members haven't turned on meetings";
+      if (gov && waiting(c)) return "Waiting for delegates";
       return "You're not a member";
     },
     you,
@@ -245,6 +248,7 @@ export function EventFormPage(props: EventFormPageProps) {
       if (hostChoices.some((x) => x.id === c.id)) return null;
       if (isRootCircle(c)) return "The city can't host an event";
       if (!isCircleMember(c, profile.id)) return "You're not a member";
+      if (waiting(c)) return "Waiting for delegates";
       return `It can't host an event shown to ${circle?.name ?? "this circle"}`;
     },
     you,
@@ -294,8 +298,8 @@ export function EventFormPage(props: EventFormPageProps) {
       setUntil("");
     }
     // the city and a group can't hold a meeting, so step off either when switching to one
-    if (EVENT_KINDS[next].governance && circle && !canHoldMeeting(circle)) {
-      setCircleId(postable.find(canHoldMeeting)?.id ?? "");
+    if (EVENT_KINDS[next].governance && circle && !holdsMeetings(circle)) {
+      setCircleId(postable.find(holdsMeetings)?.id ?? "");
     }
   }
 

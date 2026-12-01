@@ -14,7 +14,8 @@ import type { Circle, CircleProposal, ConsentResponse, Member } from "@/lib/type
 
 interface ProposalPageProps {
   proposal: CircleProposal;
-  circle: Circle;
+  // unset only for a federation whose proposing circle is gone
+  circle?: Circle;
   // everyone with a say in it, whose answers are listed: its circle's members,
   // and the members of a circle its neighborhood decides about
   deciders: number[];
@@ -26,7 +27,7 @@ interface ProposalPageProps {
   // a proposal to remove a chat message: the circle's chat
   onOpenChat?: () => void;
   memberId: number;
-  onOpenCircle: () => void;
+  onOpenCircle?: () => void;
   onOpenMember: (m: Member) => void;
   onRespond: (response: ConsentResponse, reason?: string) => Promise<MutationResult>;
   // an event proposal: its event's page; and withdrawing it while it's open
@@ -121,7 +122,7 @@ export function ProposalPage({ proposal: p, circle, deciders, explainer, onOpenS
       <div className="pb-2">
         <div className="flex items-center justify-between gap-3">
           <Eyebrow className="text-soft">Proposal</Eyebrow>
-          <CappedChip onClick={onOpenCircle}>{circle.name}</CappedChip>
+          {circle && onOpenCircle && <CappedChip onClick={onOpenCircle}>{circle.name}</CappedChip>}
         </div>
         <h1 className="mt-3 font-sans text-title leading-[0.95] font-extrabold tracking-display min-[960px]:text-[56px]">{proposalTitle(p)}</h1>
         <p className="mt-3 font-serif text-sm text-soft">
@@ -163,7 +164,7 @@ export function ProposalPage({ proposal: p, circle, deciders, explainer, onOpenS
             )}
             {onOpenChat && (
               <button type="button" onClick={onOpenChat} className="mt-3 cursor-pointer border-0 bg-transparent p-0 font-sans text-sm font-bold text-ink underline underline-offset-2">
-                Go to {circle.name}&rsquo;s chat
+                Go to {circle?.name}&rsquo;s chat
               </button>
             )}
             {onOpenStarted && (
@@ -181,7 +182,7 @@ export function ProposalPage({ proposal: p, circle, deciders, explainer, onOpenS
                 {(p.deciders ?? []).map((d) => (
                   <div key={d.circleId}>
                     <FederationDeciderHeading proposal={p} decider={d} />
-                    {d.releasedAt && <div className="mt-3">{answers(byId[d.circleId]?.members ?? [])}</div>}
+                    {d.releasedAt && byId[d.circleId] && <div className="mt-3">{answers(byId[d.circleId]!.members)}</div>}
                   </div>
                 ))}
               </div>

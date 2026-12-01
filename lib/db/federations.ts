@@ -94,12 +94,12 @@ export async function federationProblem(tx: Tx, row: ProposalRow): Promise<strin
   const place = new Map(locked.map((c) => [c.id, c]));
   const grandparents = locked.flatMap((c) => (c.parentId && !place.has(c.parentId) ? [c.parentId] : []));
   const above = grandparents.length > 0 ? await tx.select().from(circles).where(inArray(circles.id, grandparents)) : [];
-  const byId = Object.fromEntries([...locked, ...above].map((c) => [c.id, { type: c.type, parentId: c.parentId }]));
+  const byId = Object.fromEntries([...locked, ...above].map((c) => [c.id, { type: c.type, parentId: c.parentId, ...(c.features ? { features: c.features } : {}) }]));
 
   for (const d of deciders) {
     const c = place.get(d.circleId);
     if (!c || c.archivedAt) return "One of the circles is no longer there.";
-    const refusal = federationRefusal(c, byId);
+    const refusal = federationRefusal(byId[c.id]!, byId);
     if (refusal) return `${c.name}: ${refusal.toLowerCase()}.`;
   }
   const parent = parentId ? place.get(parentId) : undefined;
@@ -139,14 +139,18 @@ export async function advanceFederation(tx: Tx, row: ProposalRow, now: Date, atD
     for (const r of state.responses) if (r.response !== "object") asked.delete(r.memberId);
     asked.delete(row.proposerId);
     await enqueueProposalNotifications(tx, row.id, "opened", [...asked]);
-    return "waiting";
+    // some may have no one left to ask: their members are the proposer, or
+    // have answered in the first circle
+    return advanceFederation(tx, row, now, false);
   }
   if (step.done) return (await federationProblem(tx, row)) ? "lapsed" : "passed";
   return "waiting";
 }
 
 /* It passed: make the federation and move every circle into it. It has no
-   members until its circles choose their delegates. Already checked
+   members until its circles choose their delegates, so a Delegate role one
+   still holds from an earlier type (a Circle since made a co-op) is dropped,
+   or it would count as chosen with no seat to show for it. Already checked
    (advanceFederation), in this same transaction. It's recorded on the
    proposal, so its page can lead there. */
 export async function startFederation(tx: Tx, row: ProposalRow): Promise<string> {
@@ -154,6 +158,7 @@ export async function startFederation(tx: Tx, row: ProposalRow): Promise<string>
   if (!name || !parentId) throw new FederationError("That federation can't be formed.");
   const deciders = await tx.select({ circleId: proposalDeciders.circleId }).from(proposalDeciders).where(eq(proposalDeciders.proposalId, row.id));
   const id = await insertFederation(tx, row.proposerId, { name, tagline: tagline ?? "", parentId });
+  await tx.delete(circleRoles).where(and(inArray(circleRoles.circleId, deciders.map((d) => d.circleId)), eq(circleRoles.builtin, true), eq(circleRoles.label, DELEGATE)));
   await tx
     .update(circles)
     .set({ parentId: id, lastEditedBy: row.proposerId, lastEditedAt: new Date() })

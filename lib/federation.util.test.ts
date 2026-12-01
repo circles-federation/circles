@@ -51,6 +51,7 @@ describe("federationRefusal", () => {
     expect(federationRefusal(byId.alliance!, byId)).toMatch(/collectives and co-ops/);
     expect(federationRefusal(byId.city!, byId)).toBe("The whole city");
     expect(federationRefusal(byId.joined!, byId)).toBe("Already in a federation");
+    expect(federationRefusal({ ...byId.bikes!, features: ["wiki"] }, byId)).toBe("Roles are switched off");
   });
 });
 

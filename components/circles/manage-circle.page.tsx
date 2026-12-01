@@ -96,7 +96,7 @@ export function ManageCirclePage({ circle: o, circles, memberId, openProposal, o
             {showFeatures && <MenuRow href={`${base}/features`} icon={AdjustmentsHorizontalIcon} label="Features" detail={lockedDetail ?? featuresSummary(o)} />}
             <MenuRow href={`${base}/details`} icon={IdentificationIcon} label="Details" detail={lockedDetail ?? detailsSummary(o, circleIsInFederation(o, indexCircles(circles)))} />
             {showRoles && <MenuRow href={`${base}/roles`} icon={UserGroupIcon} label="Roles" detail={lockedDetail ?? rolesSummary(o)} />}
-            {showInbox && <MenuRow href={`${base}/inbox`} icon={InboxIcon} label="Inbox" detail={lockedDetail ?? o.inbox ? "On: anyone can write to it" : "Off"} />}
+            {showInbox && <MenuRow href={`${base}/inbox`} icon={InboxIcon} label="Inbox" detail={lockedDetail ?? (o.inbox ? "On: anyone can write to it" : "Off")} />}
             {showWiki && <MenuRow href={`${base}/wiki`} icon={BookOpenIcon} label="Wiki" detail={circleHasPublicWiki(o) ? "A public page about this circle" : "A page about this group, for its members"} />}
             {/* seldom done, like starting a new team, so here rather than in the circle's menu */}
             {showNewCircle && <MenuRow href={`/circles/new?parent=${o.id}`} icon={RingIcon} label="New circle" detail="Start a circle inside this one" />}
