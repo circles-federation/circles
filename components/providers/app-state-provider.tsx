@@ -306,18 +306,28 @@ export function AppStateProvider({ children, currentUserId, initialEvents, initi
     }
   });
 
+  // true once the server's whole answer has been taken in; false if it couldn't
+  // be (offline, out of date, another load in flight, or a change of this
+  // session's that the answer may predate), for the caller to try again
   async function reload(): Promise<boolean> {
-    if (!navigator.onLine) return false;
+    if (refreshing.current || !navigator.onLine) return false;
+    refreshing.current = true;
     lastRefresh.current = Date.now();
-    const result = await dbLoadAppState().catch(() => null);
-    if (!result) return false;
-    if (!result.ok) {
-      // eslint-disable-next-line @next/next/no-location-assign-relative-destination
-      window.location.assign("/");
-      return false;
+    try {
+      const startedAt = Date.now();
+      const result = await dbLoadAppState().catch(() => null);
+      if (!result) return false;
+      if (!result.ok) {
+        // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+        window.location.assign("/");
+        return false;
+      }
+      if (lastWrite.current >= startedAt - RECENT_WRITE_MS) return false;
+      adopt(result.value);
+      return true;
+    } finally {
+      refreshing.current = false;
     }
-    adopt(result.value);
-    return true;
   }
 
   useEffect(() => {

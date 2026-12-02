@@ -5,7 +5,7 @@ import { notFound, useParams } from "next/navigation";
 import { TaskFormPage } from "@/components/circles/task-form.page";
 import { useAppState } from "@/components/providers/app-state-provider";
 import { useGoBack } from "@/components/providers/back-handler-provider";
-import { useSettledMissing } from "@/lib/use-found-or-reload";
+import { useSettledMissing } from "@/lib/use-settled-missing";
 import { PageLoading } from "@/components/shared/page-loading";
 
 // one task, to read or change: from the Tasks tab on a phone, Home's My tasks,
@@ -33,7 +33,9 @@ export default function Page() {
     if (!task && hadTask) leave();
   });
 
-  const missing = useSettledMissing(!!task && !!circle || hadTask, taskId);
+  // one seen and since gone isn't asked about: the page just leaves
+  const found = (!!task && !!circle) || hadTask;
+  const missing = useSettledMissing(found, taskId);
   if (!task || !circle) {
     if (hadTask) return null;
     if (missing) notFound();

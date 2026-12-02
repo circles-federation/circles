@@ -5,7 +5,7 @@ import { notFound, useParams } from "next/navigation";
 import { EventPage } from "@/components/events/event.page";
 import { useAppState } from "@/components/providers/app-state-provider";
 import { useAppNav } from "@/lib/hooks";
-import { useSettledMissing } from "@/lib/use-found-or-reload";
+import { useSettledMissing } from "@/lib/use-settled-missing";
 import { PageLoading } from "@/components/shared/page-loading";
 
 function EventDetail() {

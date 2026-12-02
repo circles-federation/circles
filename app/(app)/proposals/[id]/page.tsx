@@ -4,7 +4,7 @@ import { notFound, useParams, useRouter } from "next/navigation";
 import { ProposalPage } from "@/components/circles/proposal.page";
 import { useAppState } from "@/components/providers/app-state-provider";
 import { useAppNav } from "@/lib/hooks";
-import { useSettledMissing } from "@/lib/use-found-or-reload";
+import { useSettledMissing } from "@/lib/use-settled-missing";
 import { PageLoading } from "@/components/shared/page-loading";
 
 export default function Page() {
@@ -20,7 +20,7 @@ export default function Page() {
   // a federation's other circles still see it after the proposing one is gone
   const found = !!proposal && (!!circle || proposal.kind === "coordinating_circle");
   const missing = useSettledMissing(found, id);
-  if (!proposal || (!circle && proposal.kind !== "coordinating_circle")) {
+  if (!found || !proposal) {
     if (missing) notFound();
     return <PageLoading />;
   }
