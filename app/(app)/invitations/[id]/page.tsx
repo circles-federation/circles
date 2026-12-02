@@ -6,6 +6,8 @@ import { InvitationPage } from "@/components/circles/invitation.page";
 import { useAppState } from "@/components/providers/app-state-provider";
 import { useGoBack } from "@/components/providers/back-handler-provider";
 import { useAppNav } from "@/lib/hooks";
+import { useSettledMissing } from "@/lib/use-settled-missing";
+import { PageLoading } from "@/components/shared/page-loading";
 
 // an invitation to a circle — only ever in AppState for the person invited and
 // the circle's members, so anyone else gets a 404
@@ -22,7 +24,11 @@ export default function Page() {
   const [shown, setShown] = useState(found);
   if (found && found !== shown) setShown(found);
   const invitation = found ?? shown;
-  if (!invitation) notFound();
+  const missing = useSettledMissing(!!invitation, id);
+  if (!invitation) {
+    if (missing) notFound();
+    return <PageLoading />;
+  }
   // missing for a group the viewer isn't in yet (only its members can see it)
   const circle = circles.find((c) => c.id === invitation.circleId);
 

@@ -77,6 +77,10 @@ export interface AppStateValue {
   pendingReviews: number | null;
   rsvpState: Record<string, boolean>;
   profile: Profile;
+  // loads everything afresh now, whatever was loaded lately: for a page opened
+  // on something this copy may not have yet (a tapped notification); false if
+  // the server couldn't be reached
+  reload(): Promise<boolean>;
   // going, or with false, taking back whichever answer was given
   setRsvp(eventId: string, going: boolean): void;
   // can't go, with an optional note for the host
@@ -301,6 +305,30 @@ export function AppStateProvider({ children, currentUserId, initialEvents, initi
       refreshing.current = false;
     }
   });
+
+  // true once the server's whole answer has been taken in; false if it couldn't
+  // be (offline, out of date, another load in flight, or a change of this
+  // session's that the answer may predate), for the caller to try again
+  async function reload(): Promise<boolean> {
+    if (refreshing.current || !navigator.onLine) return false;
+    refreshing.current = true;
+    lastRefresh.current = Date.now();
+    try {
+      const startedAt = Date.now();
+      const result = await dbLoadAppState().catch(() => null);
+      if (!result) return false;
+      if (!result.ok) {
+        // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+        window.location.assign("/");
+        return false;
+      }
+      if (lastWrite.current >= startedAt - RECENT_WRITE_MS) return false;
+      adopt(result.value);
+      return true;
+    } finally {
+      refreshing.current = false;
+    }
+  }
 
   useEffect(() => {
     lastRefresh.current = Date.now();
@@ -830,7 +858,7 @@ export function AppStateProvider({ children, currentUserId, initialEvents, initi
   return (
     <AppStateContext.Provider
       value={{
-        events, circles, members, resources, neighborhoodPosts, tasks, messages, invitations, proposals, pendingReviews, rsvpState, profile,
+        events, circles, members, resources, neighborhoodPosts, tasks, messages, invitations, proposals, pendingReviews, rsvpState, profile, reload,
         inviteToCircle: tracked(inviteToCircle),
         acceptInvitation: tracked(acceptInvitation),
         leaveCircle: tracked(leaveCircle),

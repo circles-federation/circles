@@ -5,6 +5,8 @@ import { notFound, useParams } from "next/navigation";
 import { EventPage } from "@/components/events/event.page";
 import { useAppState } from "@/components/providers/app-state-provider";
 import { useAppNav } from "@/lib/hooks";
+import { useSettledMissing } from "@/lib/use-settled-missing";
+import { PageLoading } from "@/components/shared/page-loading";
 
 function EventDetail() {
   const { id } = useParams<{ id: string }>();
@@ -15,7 +17,11 @@ function EventDetail() {
   const nav = useAppNav();
 
   const event = events.find((e) => e.id === id);
-  if (!event) notFound();
+  const missing = useSettledMissing(!!event, id);
+  if (!event) {
+    if (missing) notFound();
+    return <PageLoading />;
+  }
 
   return (
     <EventPage
