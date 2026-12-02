@@ -3,6 +3,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject, type UIEvent } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import clsx from "clsx";
+import { useAppState } from "@/components/providers/app-state-provider";
 import { activeTab, hidesBottomNav } from "@/lib/nav.util";
 // imported for its effect too: it catches the browser's install offer early
 import "@/lib/install";
@@ -23,7 +24,8 @@ import { TopBar } from "./top-bar";
    an installed app or on a phone without them). BottomNav only shows on a
    page that belongs to one of its tabs (activeTab): a page for doing
    something, such as a form or Settings, is left by Back, as a native app's
-   pushed screens are, so the nav slides away and the room for it goes.
+   pushed screens are, so the nav slides away and the room for it goes. A few
+   browsing pages send it away too (hidesBottomNav).
 
    Installed as an app, the page no longer scrolls: <main> does, under a
    TopBar laid over its top that stays put while the content bounces (see
@@ -33,7 +35,8 @@ import { TopBar } from "./top-bar";
 export function AppShell({ children }: { children: ReactNode }) {
   const mainRef = useRef<HTMLElement>(null);
   const pathname = usePathname();
-  const showNav = activeTab(pathname) !== null && !hidesBottomNav(pathname);
+  const { circles } = useAppState();
+  const showNav = activeTab(pathname) !== null && !hidesBottomNav(pathname, circles);
   const onScroll = useScrollRestoration(mainRef);
   useBlockEdgeSwipe();
   useBlockPinchZoom();
