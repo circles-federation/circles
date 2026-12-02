@@ -5,6 +5,8 @@ import { notFound, useParams } from "next/navigation";
 import { TaskFormPage } from "@/components/circles/task-form.page";
 import { useAppState } from "@/components/providers/app-state-provider";
 import { useGoBack } from "@/components/providers/back-handler-provider";
+import { useSettledMissing } from "@/lib/use-found-or-reload";
+import { PageLoading } from "@/components/shared/page-loading";
 
 // one task, to read or change: from the Tasks tab on a phone, Home's My tasks,
 // or the notice telling someone it's theirs. Only its circle's members are
@@ -31,9 +33,11 @@ export default function Page() {
     if (!task && hadTask) leave();
   });
 
+  const missing = useSettledMissing(!!task && !!circle || hadTask, taskId);
   if (!task || !circle) {
     if (hadTask) return null;
-    notFound();
+    if (missing) notFound();
+    return <PageLoading />;
   }
   // keyed by the task, so another task opened in its place starts afresh
   return <TaskFormPage key={task.id} circle={circle} task={task} onDone={leave} />;

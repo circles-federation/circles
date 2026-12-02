@@ -4,6 +4,8 @@ import { notFound, useParams, useRouter } from "next/navigation";
 import { ProposalPage } from "@/components/circles/proposal.page";
 import { useAppState } from "@/components/providers/app-state-provider";
 import { useAppNav } from "@/lib/hooks";
+import { useSettledMissing } from "@/lib/use-found-or-reload";
+import { PageLoading } from "@/components/shared/page-loading";
 
 export default function Page() {
   const { id } = useParams<{ id: string }>();
@@ -16,7 +18,12 @@ export default function Page() {
   const proposal = proposals.find((p) => p.id === id);
   const circle = proposal && circles.find((c) => c.id === proposal.circleId);
   // a federation's other circles still see it after the proposing one is gone
-  if (!proposal || (!circle && proposal.kind !== "coordinating_circle")) notFound();
+  const found = !!proposal && (!!circle || proposal.kind === "coordinating_circle");
+  const missing = useSettledMissing(found, id);
+  if (!proposal || (!circle && proposal.kind !== "coordinating_circle")) {
+    if (missing) notFound();
+    return <PageLoading />;
+  }
   // an event proposal: its event, while it exists, and withdrawing it
   const event = proposal.eventId ? events.find((e) => e.id === proposal.eventId) : undefined;
   // the circle a neighborhood's change is about, or the one a new Circle became

@@ -77,6 +77,10 @@ export interface AppStateValue {
   pendingReviews: number | null;
   rsvpState: Record<string, boolean>;
   profile: Profile;
+  // loads everything afresh now, whatever was loaded lately: for a page opened
+  // on something this copy may not have yet (a tapped notification); false if
+  // the server couldn't be reached
+  reload(): Promise<boolean>;
   // going, or with false, taking back whichever answer was given
   setRsvp(eventId: string, going: boolean): void;
   // can't go, with an optional note for the host
@@ -301,6 +305,20 @@ export function AppStateProvider({ children, currentUserId, initialEvents, initi
       refreshing.current = false;
     }
   });
+
+  async function reload(): Promise<boolean> {
+    if (!navigator.onLine) return false;
+    lastRefresh.current = Date.now();
+    const result = await dbLoadAppState().catch(() => null);
+    if (!result) return false;
+    if (!result.ok) {
+      // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+      window.location.assign("/");
+      return false;
+    }
+    adopt(result.value);
+    return true;
+  }
 
   useEffect(() => {
     lastRefresh.current = Date.now();
@@ -830,7 +848,7 @@ export function AppStateProvider({ children, currentUserId, initialEvents, initi
   return (
     <AppStateContext.Provider
       value={{
-        events, circles, members, resources, neighborhoodPosts, tasks, messages, invitations, proposals, pendingReviews, rsvpState, profile,
+        events, circles, members, resources, neighborhoodPosts, tasks, messages, invitations, proposals, pendingReviews, rsvpState, profile, reload,
         inviteToCircle: tracked(inviteToCircle),
         acceptInvitation: tracked(acceptInvitation),
         leaveCircle: tracked(leaveCircle),
