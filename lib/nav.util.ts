@@ -1,4 +1,5 @@
-import { isCircleSection } from "./circles.util";
+import { circleHasPage, isCircleSection } from "./circles.util";
+import type { Circle } from "./types";
 
 export type Tab = "/home" | "/circles" | "/events";
 
@@ -15,11 +16,16 @@ export type Tab = "/home" | "/circles" | "/events";
    a game that wants the whole screen. */
 /* A page that is still its tab's but wants the whole screen, so the bottom nav
    goes while it's open (it slides away as for a page of doing something, see
-   AppShell) and its tab stays lit: a circle's chat, whose composer is fixed to
-   the foot of the screen. */
-export function hidesBottomNav(pathname: string): boolean {
-  const [section, , sub, item] = pathname.split("/").slice(1);
-  return section === "circles" && sub === "chat" && !item;
+   AppShell) and its tab stays lit: a member's profile, and every section of a
+   circle's page. A neighborhood shares a circle's URL but is a folder to
+   browse, with no sections, so it keeps the nav: hence the circles. */
+export function hidesBottomNav(pathname: string, circles: Pick<Circle, "id" | "type" | "parentId">[]): boolean {
+  const [section, id, sub, item] = pathname.split("/").slice(1);
+  if (section === "profile") return !!id;
+  if (section !== "circles" || !id || item) return false;
+  if (sub) return isCircleSection(sub);
+  const circle = circles.find((c) => c.id === id);
+  return !!circle && circleHasPage(circle);
 }
 
 export function activeTab(pathname: string): Tab | null {
