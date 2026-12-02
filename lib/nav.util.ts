@@ -15,10 +15,11 @@ export type Tab = "/home" | "/circles" | "/events";
    a game that wants the whole screen. */
 /* A page that is still its tab's but wants the whole screen, so the bottom nav
    goes while it's open (it slides away as for a page of doing something, see
-   AppShell) and its tab stays lit: a circle's chat, whose composer is fixed to
-   the foot of the screen. */
+   AppShell) and its tab stays lit: a member's profile, and a circle's chat,
+   whose composer is fixed to the foot of the screen. */
 export function hidesBottomNav(pathname: string): boolean {
-  const [section, , sub, item] = pathname.split("/").slice(1);
+  const [section, id, sub, item] = pathname.split("/").slice(1);
+  if (section === "profile") return !!id;
   return section === "circles" && sub === "chat" && !item;
 }
 
