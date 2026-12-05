@@ -24,8 +24,10 @@ test("a member creates an event and a neighbor RSVPs to it", async ({ browser })
   const { context: neighbor, page: other } = await pageFor(browser, AISHA);
   await other.goto("/events");
   await other.getByText("E2E seed swap").first().click();
-  // an RSVP shows at once and is saved after, so wait for the save before reloading
-  const saved = other.waitForResponse((r) => r.request().method() === "POST");
+  // an RSVP shows at once and is saved after, so wait for the save before
+  // reloading: that one request (its arguments are the event and true), since
+  // the page posts others of its own as it loads
+  const saved = other.waitForResponse((r) => r.request().method() === "POST" && /^\["[^"]+",true\]$/.test(r.request().postData() ?? ""));
   await other.getByRole("button", { name: "RSVP" }).click();
   await other.getByRole("menuitem", { name: "Going" }).click();
   await saved;
