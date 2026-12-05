@@ -47,7 +47,7 @@ export function ProfileMenu() {
       {confirmingLogout && (
         <ConfirmModal
           title="Log out?"
-          message="You'll need a new code from your email to sign back in."
+          message="You can sign back in with a passkey or an emailed code."
           confirmLabel="Log out"
           cancelLabel="Stay"
           onConfirm={handleLogout}

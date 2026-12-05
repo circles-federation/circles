@@ -595,3 +595,11 @@ export interface SharedEvent {
   sharedBy: string;
   going: string[];
 }
+
+// one of the signed-in member's passkeys, as Settings lists them
+export interface PasskeySummary {
+  id: string;
+  // the kind of device it was made on
+  name: string;
+  createdAt: string;
+}
