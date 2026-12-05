@@ -1,16 +1,20 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useState, useSyncExternalStore, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { UsersIcon } from "@heroicons/react/24/outline";
+import { KeyIcon, UsersIcon } from "@heroicons/react/24/outline";
 import { Button, Eyebrow, FloatingActionButton, Input, Label, Modal, OfflineBanner, useToast, MastheadGlow } from "@/components/shared";
 import { requestLoginCode, verifyLoginCode } from "@/lib/auth";
 import { InstallPrompt } from "./install-prompt";
 import { EMAIL_SHAPE } from "@/lib/applications.util";
+import { passkeyPromptKey, promptAnswered } from "@/lib/home-prompts";
+import { deviceCanHoldPasskey, PASSKEY_UNUSED, passkeysSupported, signInWithPasskey } from "@/lib/passkey-client";
 import type { Member } from "@/lib/types";
 
 type Step = "email" | "code";
+
+const noSubscribe = () => () => {};
 
 interface WelcomePageProps {
   // members with an email, handed in by the server (this page is outside
@@ -42,6 +46,18 @@ export function WelcomePage({ demoMembers: demoMembersProp }: WelcomePageProps) 
   const [devCode, setDevCode] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [demoOpen, setDemoOpen] = useState(false);
+  // only the browser knows, so the server renders without the button
+  const canUsePasskey = useSyncExternalStore(noSubscribe, passkeysSupported, () => false);
+
+  async function handlePasskey() {
+    if (busy) return;
+    setBusy(true);
+    const outcome = await signInWithPasskey();
+    if (outcome.status === "done") return router.push("/home");
+    setBusy(false);
+    if (outcome.status === "failed") showToast({ tone: "error", title: "Couldn't sign in", message: outcome.error });
+    if (outcome.status === "cancelled") showToast({ tone: "info", title: "Not signed in", message: PASSKEY_UNUSED });
+  }
 
   async function handleSendCode(e: FormEvent) {
     e.preventDefault();
@@ -61,10 +77,20 @@ export function WelcomePage({ demoMembers: demoMembersProp }: WelcomePageProps) 
     e.preventDefault();
     if (!code.trim() || busy) return;
     setBusy(true);
-    const result = await verifyLoginCode(email, code);
-    setBusy(false);
+    // asked before signing in, so nothing is waited on afterwards, while this
+    // page's own redirect to /home is on its way
+    const canHoldPasskey = await deviceCanHoldPasskey();
+    const result = await verifyLoginCode(email, code).catch(() => ({ ok: false, error: "Check your connection and try again.", memberId: undefined }));
     if (!result.ok) {
+      setBusy(false);
       showToast({ tone: "error", title: "Couldn't verify that code", message: result.error });
+      return;
+    }
+    if (canHoldPasskey && result.memberId !== undefined && !promptAnswered(passkeyPromptKey(result.memberId))) {
+      // a full load, which that redirect can't overtake as it could a
+      // client-side navigation
+      // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+      window.location.assign("/passkey");
       return;
     }
     router.push("/home");
@@ -118,6 +144,20 @@ export function WelcomePage({ demoMembers: demoMembersProp }: WelcomePageProps) 
             <Button type="submit" disabled={busy || !emailValid} className="mt-4 w-full">
               {busy ? "Sending…" : "Send code"}
             </Button>
+            {canUsePasskey && (
+              <>
+                {/* a way in of its own, which needs no email */}
+                <div className="my-4 flex items-center gap-3 font-sans text-label font-bold tracking-caps text-soft uppercase">
+                  <span aria-hidden className="h-px flex-1 bg-faint" />
+                  or
+                  <span aria-hidden className="h-px flex-1 bg-faint" />
+                </div>
+                <Button variant="secondary" disabled={busy} onClick={handlePasskey} className="w-full">
+                  <KeyIcon className="size-4" aria-hidden />
+                  Sign in with a passkey
+                </Button>
+              </>
+            )}
           </form>
         ) : (
           <form onSubmit={handleVerify} className="border border-ink bg-paper p-5">

@@ -219,7 +219,7 @@ const CODES_PER_IP_PER_HOUR = 10;
    past the hour's allowance. The per-address and per-event limits in
    startGuestRsvp stop one inbox or one event being flooded; this stops one
    connection spreading requests across many of both. */
-export async function takeCodeAllowance(ipHash: string): Promise<void> {
+export async function takeCodeAllowance(ipHash: string, perHour = CODES_PER_IP_PER_HOUR): Promise<void> {
   await db.transaction(async (tx) => {
     // serialized per requester, so two at once can't both take the last one
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${ipHash}))`);
@@ -227,7 +227,7 @@ export async function takeCodeAllowance(ipHash: string): Promise<void> {
       .select({ n: count() })
       .from(guestCodeRequests)
       .where(and(eq(guestCodeRequests.ipHash, ipHash), gt(guestCodeRequests.createdAt, new Date(Date.now() - 3_600_000))));
-    if ((recent?.n ?? 0) >= CODES_PER_IP_PER_HOUR) throw new GuestRsvpError("Too many codes have been asked for from this connection — try again in a little while.");
+    if ((recent?.n ?? 0) >= perHour) throw new GuestRsvpError("Too many codes have been asked for from this connection — try again in a little while.");
     await tx.insert(guestCodeRequests).values({ ipHash });
   });
 }

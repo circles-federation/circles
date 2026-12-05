@@ -54,6 +54,7 @@
   --color-email: #3b8fd9; /* a circle's email address: its square, a sky blue lighter than the website's (action) beside it, still 3.4:1 against its white icon */
   --color-action: #3fcfc0; /* the one action colour, a bright teal: a primary icon button like the top bar's Save, the active tab in the floating nav. Carries on-action (black) text, never white, and is not for text on a surface */
   --color-on-action: #0a0a0a; /* text and icons on action, flame and the pale tints: black in every theme */
+  --color-key: #ffd23f; /* the passkey offer's key tile: a bright yellow, under on-action text */
   --color-accept: #f0b400; /* a proposal's yellow answer, "Accept this": between leaf ("Like this") and danger ("Object"), with ink text on it */
   /* three roles a theme can set apart from ink and paper, all equal to them in
      Sol: chrome, the app's own strong surface (the bottom nav, the top bar's

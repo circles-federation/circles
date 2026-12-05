@@ -13,6 +13,8 @@ vi.mock("@/lib/email", () => ({ sendEmail: vi.fn() }));
 
 import { BETA_AGREEMENT_VERSION } from "@/lib/applications.util";
 import { resendApplicationCode, submitApplication } from "@/lib/apply";
+import { takeAllowance, takePasskeyAllowance } from "@/lib/code-allowance";
+import { deleteOtherSubscriptions, getSubscriptions, saveSubscription } from "@/lib/db/push";
 import { addCircle, addMember, codeRequestCount, resetDb } from "./testing";
 
 const form = (email: string, over: Record<string, string> = {}) => {
@@ -76,5 +78,37 @@ describe("applying to join, from one connection", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("starting a passkey sign-in, from one connection", () => {
+  it("is allowed sixty an hour, apart from the codes", async () => {
+    for (let i = 0; i < 60; i++) await takePasskeyAllowance();
+    await expect(takePasskeyAllowance()).rejects.toThrow();
+    await expect(takeAllowance()).resolves.toBeUndefined();
+  });
+});
+
+describe("signing a member's other devices out of push", () => {
+  const device = (name: string) => ({ endpoint: `https://fcm.googleapis.com/fcm/send/${name}`, p256dh: "key", auth: "auth" });
+  const endpoints = async (memberId: number) => (await getSubscriptions(memberId)).map((s) => s.endpoint);
+
+  beforeEach(async () => {
+    await addMember(2);
+    await saveSubscription(1, device("this"));
+    await saveSubscription(1, device("lost"));
+    await saveSubscription(2, device("someone-else"));
+  });
+
+  it("keeps this device and everyone else's", async () => {
+    await deleteOtherSubscriptions(1, device("this").endpoint);
+    expect(await endpoints(1)).toEqual([device("this").endpoint]);
+    expect(await endpoints(2)).toHaveLength(1);
+  });
+
+  it("forgets them all when this device has none", async () => {
+    await deleteOtherSubscriptions(1, null);
+    expect(await endpoints(1)).toEqual([]);
+    expect(await endpoints(2)).toHaveLength(1);
   });
 });

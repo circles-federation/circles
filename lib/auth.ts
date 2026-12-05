@@ -1,10 +1,16 @@
 "use server";
 
+import type { AuthenticationResponseJSON, PublicKeyCredentialCreationOptionsJSON, PublicKeyCredentialRequestOptionsJSON, RegistrationResponseJSON } from "@simplewebauthn/browser";
 import { headers } from "next/headers";
 import { auth } from "@/lib/better-auth";
+import { takePasskeyAllowance } from "@/lib/code-allowance";
+import { UserFacingError } from "@/lib/db/errors";
 import { getMemberByEmail } from "@/lib/db/members";
+import { deleteOtherSubscriptions } from "@/lib/db/push";
 import { sendEmail } from "@/lib/email";
 import { loginCodeEmail } from "@/lib/email/templates.util";
+import { PASSKEY_NAME_MAX } from "@/lib/passkeys.util";
+import { getCurrentUserId } from "@/lib/session";
 
 interface AuthResult {
   ok: boolean;
@@ -64,7 +70,12 @@ export async function requestLoginCode(email: string): Promise<RequestCodeResult
   return process.env.NODE_ENV === "production" ? { ok: true } : { ok: true, code: otp };
 }
 
-export async function verifyLoginCode(email: string, code: string): Promise<AuthResult> {
+// the member signed in, which what this device remembers about them is kept under
+interface SignInResult extends AuthResult {
+  memberId?: number;
+}
+
+export async function verifyLoginCode(email: string, code: string): Promise<SignInResult> {
   try {
     // the headers are how the session records the browser and address it was made from
     await auth.api.signInEmailOTP({ body: { email, otp: code.trim() }, headers: await headers() });
@@ -74,7 +85,99 @@ export async function verifyLoginCode(email: string, code: string): Promise<Auth
     // finer-grained reason to surface here than the mock had.
     return { ok: false, error: "That code doesn't match, or has expired — request a new one." };
   }
-  return { ok: true };
+  return signedIn(email);
+}
+
+// the session's already made by now, so failing to look the member up mustn't
+// read as failing to sign in
+async function signedIn(email: string): Promise<SignInResult> {
+  try {
+    return { ok: true, memberId: (await getMemberByEmail(email))?.id };
+  } catch (err) {
+    console.error("Signed in, but couldn't look the member up:", err);
+    return { ok: true };
+  }
+}
+
+/* Passkeys. Each ceremony is two actions: one for the options the browser is
+   asked with (whose challenge Better Auth remembers in a cookie), one to check
+   what it answered (see lib/passkey-client.ts, the browser's side). */
+
+export async function passkeyCreationOptions(): Promise<AuthResult & { options?: PublicKeyCredentialCreationOptionsJSON }> {
+  try {
+    const options = await auth.api.generatePasskeyRegistrationOptions({ headers: await headers() });
+    return { ok: true, options };
+  } catch (err) {
+    return { ok: false, error: addPasskeyError(err) };
+  }
+}
+
+export async function addPasskey(response: RegistrationResponseJSON, name: string): Promise<AuthResult> {
+  try {
+    await auth.api.verifyPasskeyRegistration({ body: { response, name: name.slice(0, PASSKEY_NAME_MAX) }, headers: await headers() });
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: addPasskeyError(err) };
+  }
+}
+
+// Better Auth adds a passkey only within a day of signing in, so someone who
+// finds a signed-in device can't give themself a way back in
+function addPasskeyError(err: unknown): string {
+  if ((err as { body?: { code?: string } }).body?.code === "SESSION_NOT_FRESH") return "For your security, log out and sign in again first.";
+  console.error("Couldn't add a passkey:", err);
+  return "We couldn't create your passkey. Try again.";
+}
+
+export async function passkeySignInOptions(): Promise<AuthResult & { options?: PublicKeyCredentialRequestOptionsJSON }> {
+  try {
+    await takePasskeyAllowance();
+    const options = await auth.api.generatePasskeyAuthenticationOptions({ headers: await headers() });
+    return { ok: true, options };
+  } catch (err) {
+    if (err instanceof UserFacingError) return { ok: false, error: "Too many tries. Wait a little, or use an emailed code." };
+    console.error("Couldn't start a passkey sign-in:", err);
+    return { ok: false, error: "Try again, or use an emailed code." };
+  }
+}
+
+// what Better Auth answers when it's the passkey, or its five-minute
+// challenge, that's no good; anything else is our fault
+const REFUSED_PASSKEY = ["PASSKEY_NOT_FOUND", "AUTHENTICATION_FAILED", "CHALLENGE_NOT_FOUND"];
+
+export async function verifyPasskeySignIn(response: AuthenticationResponseJSON): Promise<SignInResult> {
+  let email: string;
+  try {
+    ({ user: { email } } = await auth.api.verifyPasskeyAuthentication({ body: { response }, headers: await headers() }));
+  } catch (err) {
+    // a passkey removed in Settings is still offered by the device that holds it
+    if (REFUSED_PASSKEY.includes((err as { body?: { code?: string } }).body?.code ?? "")) {
+      return { ok: false, error: "That passkey didn't work. Use an emailed code instead." };
+    }
+    console.error("Couldn't sign in with a passkey:", err);
+    return { ok: false, error: "We couldn't sign you in. Try again." };
+  }
+  return signedIn(email);
+}
+
+// Removing a passkey is what someone does about a lost device, so every other
+// session ends with it, and other devices stop getting notifications.
+// `thisDevice` is this one's push endpoint, if it has one.
+export async function removePasskey(id: string, thisDevice: string | null): Promise<AuthResult> {
+  const memberId = await getCurrentUserId();
+  if (!memberId) return { ok: false, error: "Sign in again." };
+  try {
+    // the passkey goes last, so a failure leaves it listed to try again
+    const h = await headers();
+    await auth.api.revokeOtherSessions({ headers: h });
+    await deleteOtherSubscriptions(memberId, thisDevice);
+    // refuses a passkey that isn't the session's own
+    await auth.api.deletePasskey({ body: { id }, headers: h });
+    return { ok: true };
+  } catch (err) {
+    console.error("Couldn't remove a passkey:", err);
+    return { ok: false, error: "We couldn't remove it. Try again." };
+  }
 }
 
 export async function logout(): Promise<AuthResult> {
