@@ -5,7 +5,8 @@ import { useRouter } from "next/navigation";
 import { KeyIcon, PlusIcon } from "@heroicons/react/24/outline";
 import { Button, ConfirmModal, EmptyState, PageContainer, useToast } from "@/components/shared";
 import { removePasskey } from "@/lib/auth";
-import { createPasskey, passkeysSupported } from "@/lib/passkey-client";
+import { createPasskey, PASSKEY_UNUSED, passkeysSupported } from "@/lib/passkey-client";
+import { currentSubscription, pushSupported } from "@/lib/push-client";
 import type { PasskeySummary } from "@/lib/types";
 
 const noSubscribe = () => () => {};
@@ -18,7 +19,7 @@ interface PasskeySettingsPageProps {
 }
 
 /* Settings → Passkeys: add one, or remove one (a lost or sold device). Each
-   takes effect at once. */
+   takes effect at once; removing one signs out every other device. */
 export function PasskeySettingsPage({ memberId, passkeys }: PasskeySettingsPageProps) {
   const router = useRouter();
   const { showToast } = useToast();
@@ -31,12 +32,15 @@ export function PasskeySettingsPage({ memberId, passkeys }: PasskeySettingsPageP
     const outcome = await createPasskey(memberId);
     setBusy(false);
     if (outcome.status === "done") router.refresh();
+    if (outcome.status === "exists") showToast({ tone: "info", title: "Already set up", message: "This device already has a passkey." });
+    if (outcome.status === "cancelled") showToast({ tone: "info", title: "No passkey added", message: PASSKEY_UNUSED });
     if (outcome.status === "failed") showToast({ tone: "error", title: "No passkey added", message: outcome.error });
   }
 
   async function remove(id: string) {
     setRemoving(null);
-    const result = await removePasskey(id);
+    const thisDevice = pushSupported() ? await currentSubscription().then((s) => s?.endpoint ?? null).catch(() => null) : null;
+    const result = await removePasskey(id, thisDevice).catch(() => ({ ok: false, error: "Check your connection and try again." }));
     if (result.ok) router.refresh();
     else showToast({ tone: "error", title: "Not removed", message: result.error });
   }
@@ -71,7 +75,7 @@ export function PasskeySettingsPage({ memberId, passkeys }: PasskeySettingsPageP
       {removing && (
         <ConfirmModal
           title="Remove this passkey?"
-          message={`The one on your ${removing.name} will stop working.`}
+          message={`The one on your ${removing.name} will stop working, and your other devices will be signed out.`}
           confirmLabel="Remove"
           cancelLabel="Keep"
           onConfirm={() => remove(removing.id)}

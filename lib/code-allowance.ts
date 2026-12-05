@@ -9,8 +9,23 @@ import { takeCodeAllowance } from "@/lib/db/guest-rsvps";
    to go by (local development) there's nothing to limit by. Kept out of the
    "use server" files, which may only export actions. */
 export async function takeAllowance(): Promise<void> {
+  const key = await connectionKey();
+  if (key) await takeCodeAllowance(key);
+}
+
+// a passkey sign-in sends nothing, but each one started is kept for a few
+// minutes: counted apart from the codes, and far more loosely, since many
+// people may share a connection
+const PASSKEY_STARTS_PER_HOUR = 60;
+
+export async function takePasskeyAllowance(): Promise<void> {
+  const key = await connectionKey("passkey");
+  if (key) await takeCodeAllowance(key, PASSKEY_STARTS_PER_HOUR);
+}
+
+async function connectionKey(bucket = ""): Promise<string | null> {
   const h = await headers();
   // the last entry of x-forwarded-for is the one our own proxy added; the first is whatever the client sent
   const ip = h.get("x-real-ip") ?? h.get("x-forwarded-for")?.split(",").at(-1)?.trim();
-  if (ip) await takeCodeAllowance(createHash("sha256").update(`${ip}|${process.env.BETTER_AUTH_SECRET ?? ""}`).digest("hex"));
+  return ip ? createHash("sha256").update(`${ip}|${process.env.BETTER_AUTH_SECRET ?? ""}${bucket}`).digest("hex") : null;
 }

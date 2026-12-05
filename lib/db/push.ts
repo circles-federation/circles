@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, ne } from "drizzle-orm";
 import { db } from "./client";
 import { UserFacingError } from "./errors";
 import { members, pushSubscriptions } from "./schema";
@@ -40,6 +40,12 @@ export async function saveSubscription(memberId: number, sub: PushSubscriptionKe
 // turn push off for one of `memberId`'s own devices (signing out, say)
 export async function deleteSubscription(memberId: number, endpoint: string): Promise<void> {
   await db.delete(pushSubscriptions).where(and(eq(pushSubscriptions.endpoint, endpoint), eq(pushSubscriptions.memberId, memberId)));
+}
+
+// push off for every device of `memberId`'s but `keep` (this one), as they're
+// signed out; each saves itself again once someone signs in on it
+export async function deleteOtherSubscriptions(memberId: number, keep: string | null): Promise<void> {
+  await db.delete(pushSubscriptions).where(and(eq(pushSubscriptions.memberId, memberId), keep ? ne(pushSubscriptions.endpoint, keep) : undefined));
 }
 
 // the devices to push to: none at all if the member has turned push off

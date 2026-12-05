@@ -10,9 +10,10 @@ const YUKI = "bveb5kkx@duck.com";
 async function addAuthenticator(page: Page) {
   const cdp = await page.context().newCDPSession(page);
   await cdp.send("WebAuthn.enable");
-  await cdp.send("WebAuthn.addVirtualAuthenticator", {
+  const { authenticatorId } = await cdp.send("WebAuthn.addVirtualAuthenticator", {
     options: { protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true },
   });
+  return { cdp, authenticatorId };
 }
 
 async function signInWithCode(page: Page, email: string) {
@@ -26,10 +27,16 @@ async function signInWithCode(page: Page, email: string) {
 const greeting = (page: Page, name: string) => page.getByText(new RegExp(`Good (morning|afternoon|evening), ${name}`));
 
 test("a member makes a passkey, signs back in with it, then removes it", async ({ page }) => {
-  await addAuthenticator(page);
+  const device = await addAuthenticator(page);
+  const visited: string[] = [];
+  page.on("framenavigated", (frame) => {
+    if (frame === page.mainFrame()) visited.push(new URL(frame.url()).pathname);
+  });
   await signInWithCode(page, SEVDA);
 
   await page.waitForURL("**/passkey");
+  // straight there: Home never shows first
+  expect(visited).not.toContain("/home");
   await expect(page.getByRole("heading", { name: "Get a passkey" })).toBeVisible();
   await page.getByRole("button", { name: "Create a passkey" }).click();
   await expect(page.getByRole("heading", { name: "You’re all set" })).toBeVisible();
@@ -46,9 +53,26 @@ test("a member makes a passkey, signs back in with it, then removes it", async (
   await page.waitForURL("**/home");
   await expect(greeting(page, "Sevda")).toBeVisible();
 
+  // a second device the passkey has synced to, signed in with it too
+  const elsewhere = await page.context().browser()!.newContext();
+  const other = await elsewhere.newPage();
+  const second = await addAuthenticator(other);
+  const { credentials } = await device.cdp.send("WebAuthn.getCredentials", { authenticatorId: device.authenticatorId });
+  await second.cdp.send("WebAuthn.addCredential", { authenticatorId: second.authenticatorId, credential: credentials[0]! });
+  await other.goto("/");
+  await other.getByRole("button", { name: "Sign in with a passkey" }).click();
+  await other.waitForURL("**/home");
+
   await page.goto("/settings/passkeys");
   await page.getByRole("button", { name: "Remove" }).click();
   await page.getByRole("button", { name: "Remove" }).last().click();
+  await expect(page.getByText("Your passkeys will appear here.")).toBeVisible();
+
+  // the other device is signed out; this one isn't
+  await other.goto("/settings");
+  await expect(other.getByRole("button", { name: "Send code" })).toBeVisible();
+  await elsewhere.close();
+  await page.reload();
   await expect(page.getByText("Your passkeys will appear here.")).toBeVisible();
 
   // the device still offers the removed passkey, which no longer signs in

@@ -22,10 +22,13 @@ export async function signIn(page: Page, email: string) {
   await page.getByLabel("Email").fill(email);
   await page.getByRole("button", { name: "Send code" }).click();
   await page.getByLabel("One-time code").fill(await latestCode(email));
-  await page.getByRole("button", { name: "Verify" }).click();
   // a browser that can hold a passkey is offered one first
-  await page.waitForURL(/\/(home|passkey)$/);
-  if (page.url().endsWith("/passkey")) await page.getByRole("button", { name: "Not now" }).click();
+  const offered = await page.evaluate(async () => !!window.PublicKeyCredential && (await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable()));
+  await page.getByRole("button", { name: "Verify" }).click();
+  if (offered) {
+    await page.waitForURL("**/passkey");
+    await page.getByRole("button", { name: "Not now" }).click();
+  }
   await page.waitForURL("**/home");
 }
 

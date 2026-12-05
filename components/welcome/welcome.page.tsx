@@ -9,7 +9,7 @@ import { requestLoginCode, verifyLoginCode } from "@/lib/auth";
 import { InstallPrompt } from "./install-prompt";
 import { EMAIL_SHAPE } from "@/lib/applications.util";
 import { passkeyPromptKey, promptAnswered } from "@/lib/home-prompts";
-import { deviceCanHoldPasskey, passkeysSupported, signInWithPasskey } from "@/lib/passkey-client";
+import { deviceCanHoldPasskey, PASSKEY_UNUSED, passkeysSupported, signInWithPasskey } from "@/lib/passkey-client";
 import type { Member } from "@/lib/types";
 
 type Step = "email" | "code";
@@ -56,6 +56,7 @@ export function WelcomePage({ demoMembers: demoMembersProp }: WelcomePageProps) 
     if (outcome.status === "done") return router.push("/home");
     setBusy(false);
     if (outcome.status === "failed") showToast({ tone: "error", title: "Couldn't sign in", message: outcome.error });
+    if (outcome.status === "cancelled") showToast({ tone: "info", title: "Not signed in", message: PASSKEY_UNUSED });
   }
 
   async function handleSendCode(e: FormEvent) {
@@ -76,16 +77,18 @@ export function WelcomePage({ demoMembers: demoMembersProp }: WelcomePageProps) 
     e.preventDefault();
     if (!code.trim() || busy) return;
     setBusy(true);
-    const result = await verifyLoginCode(email, code);
+    // asked before signing in, so nothing is waited on afterwards, while this
+    // page's own redirect to /home is on its way
+    const canHoldPasskey = await deviceCanHoldPasskey();
+    const result = await verifyLoginCode(email, code).catch(() => ({ ok: false, error: "Check your connection and try again.", memberId: undefined }));
     if (!result.ok) {
       setBusy(false);
       showToast({ tone: "error", title: "Couldn't verify that code", message: result.error });
       return;
     }
-    const { memberId } = result;
-    if (memberId !== undefined && !promptAnswered(passkeyPromptKey(memberId)) && (await deviceCanHoldPasskey())) {
-      // a full load: now that there's a session, this page's own redirect to
-      // /home would otherwise race a client-side navigation
+    if (canHoldPasskey && result.memberId !== undefined && !promptAnswered(passkeyPromptKey(result.memberId))) {
+      // a full load, which that redirect can't overtake as it could a
+      // client-side navigation
       // eslint-disable-next-line @next/next/no-location-assign-relative-destination
       window.location.assign("/passkey");
       return;

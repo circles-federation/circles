@@ -3,7 +3,10 @@
 import type { AuthenticationResponseJSON, PublicKeyCredentialCreationOptionsJSON, PublicKeyCredentialRequestOptionsJSON, RegistrationResponseJSON } from "@simplewebauthn/browser";
 import { headers } from "next/headers";
 import { auth } from "@/lib/better-auth";
+import { takePasskeyAllowance } from "@/lib/code-allowance";
+import { UserFacingError } from "@/lib/db/errors";
 import { getMemberByEmail } from "@/lib/db/members";
+import { deleteOtherSubscriptions } from "@/lib/db/push";
 import { sendEmail } from "@/lib/email";
 import { loginCodeEmail } from "@/lib/email/templates.util";
 import { PASSKEY_NAME_MAX } from "@/lib/passkeys.util";
@@ -82,8 +85,18 @@ export async function verifyLoginCode(email: string, code: string): Promise<Sign
     // finer-grained reason to surface here than the mock had.
     return { ok: false, error: "That code doesn't match, or has expired — request a new one." };
   }
-  const member = await getMemberByEmail(email);
-  return { ok: true, memberId: member?.id };
+  return signedIn(email);
+}
+
+// the session's already made by now, so failing to look the member up mustn't
+// read as failing to sign in
+async function signedIn(email: string): Promise<SignInResult> {
+  try {
+    return { ok: true, memberId: (await getMemberByEmail(email))?.id };
+  } catch (err) {
+    console.error("Signed in, but couldn't look the member up:", err);
+    return { ok: true };
+  }
 }
 
 /* Passkeys. Each ceremony is two actions: one for the options the browser is
@@ -118,30 +131,48 @@ function addPasskeyError(err: unknown): string {
 
 export async function passkeySignInOptions(): Promise<AuthResult & { options?: PublicKeyCredentialRequestOptionsJSON }> {
   try {
+    await takePasskeyAllowance();
     const options = await auth.api.generatePasskeyAuthenticationOptions({ headers: await headers() });
     return { ok: true, options };
   } catch (err) {
+    if (err instanceof UserFacingError) return { ok: false, error: "Too many tries. Wait a little, or use an emailed code." };
     console.error("Couldn't start a passkey sign-in:", err);
     return { ok: false, error: "Try again, or use an emailed code." };
   }
 }
 
+// what Better Auth answers when it's the passkey, or its five-minute
+// challenge, that's no good; anything else is our fault
+const REFUSED_PASSKEY = ["PASSKEY_NOT_FOUND", "AUTHENTICATION_FAILED", "CHALLENGE_NOT_FOUND"];
+
 export async function verifyPasskeySignIn(response: AuthenticationResponseJSON): Promise<SignInResult> {
+  let email: string;
   try {
-    const { user } = await auth.api.verifyPasskeyAuthentication({ body: { response }, headers: await headers() });
-    const member = await getMemberByEmail(user.email);
-    return { ok: true, memberId: member?.id };
-  } catch {
+    ({ user: { email } } = await auth.api.verifyPasskeyAuthentication({ body: { response }, headers: await headers() }));
+  } catch (err) {
     // a passkey removed in Settings is still offered by the device that holds it
-    return { ok: false, error: "That passkey didn't work. Use an emailed code instead." };
+    if (REFUSED_PASSKEY.includes((err as { body?: { code?: string } }).body?.code ?? "")) {
+      return { ok: false, error: "That passkey didn't work. Use an emailed code instead." };
+    }
+    console.error("Couldn't sign in with a passkey:", err);
+    return { ok: false, error: "We couldn't sign you in. Try again." };
   }
+  return signedIn(email);
 }
 
-export async function removePasskey(id: string): Promise<AuthResult> {
-  if (!(await getCurrentUserId())) return { ok: false, error: "Sign in again." };
+// Removing a passkey is what someone does about a lost device, so every other
+// session ends with it, and other devices stop getting notifications.
+// `thisDevice` is this one's push endpoint, if it has one.
+export async function removePasskey(id: string, thisDevice: string | null): Promise<AuthResult> {
+  const memberId = await getCurrentUserId();
+  if (!memberId) return { ok: false, error: "Sign in again." };
   try {
+    // the passkey goes last, so a failure leaves it listed to try again
+    const h = await headers();
+    await auth.api.revokeOtherSessions({ headers: h });
+    await deleteOtherSubscriptions(memberId, thisDevice);
     // refuses a passkey that isn't the session's own
-    await auth.api.deletePasskey({ body: { id }, headers: await headers() });
+    await auth.api.deletePasskey({ body: { id }, headers: h });
     return { ok: true };
   } catch (err) {
     console.error("Couldn't remove a passkey:", err);

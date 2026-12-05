@@ -9,9 +9,14 @@ import { passkeyName } from "./passkeys.util";
 
 export type PasskeyOutcome =
   | { status: "done"; memberId?: number }
-  // the member closed the device's own prompt: nothing to report
+  // the device already holds one for this account
+  | { status: "exists" }
+  // the device's prompt was closed, timed out or never opened: browsers don't
+  // say which
   | { status: "cancelled" }
   | { status: "failed"; error: string };
+
+export const PASSKEY_UNUSED = "Your passkey wasn’t used. Try again when you’re ready.";
 
 export const passkeysSupported = (): boolean => browserSupportsWebAuthn();
 
@@ -32,11 +37,12 @@ export async function createPasskey(memberId: number): Promise<PasskeyOutcome> {
     if (!saved.ok) return { status: "failed", error: saved.error ?? "Try again." };
   } catch (err) {
     if (errorName(err) === "NotAllowedError" || errorName(err) === "AbortError") return { status: "cancelled" };
-    // the device already holds one for this account
-    if (errorName(err) !== "InvalidStateError") {
-      console.error("Couldn't create a passkey:", err);
-      return { status: "failed", error: "We couldn't create your passkey. Try again." };
+    if (errorName(err) === "InvalidStateError") {
+      markPromptAnswered(passkeyPromptKey(memberId));
+      return { status: "exists" };
     }
+    console.error("Couldn't create a passkey:", err);
+    return { status: "failed", error: "We couldn't create your passkey. Try again." };
   }
   markPromptAnswered(passkeyPromptKey(memberId));
   return { status: "done", memberId };
@@ -49,7 +55,8 @@ export async function signInWithPasskey(): Promise<PasskeyOutcome> {
     const response = await startAuthentication({ optionsJSON: asked.options });
     const result = await verifyPasskeySignIn(response);
     if (!result.ok) return { status: "failed", error: result.error ?? "Try again." };
-    if (result.memberId !== undefined) markPromptAnswered(passkeyPromptKey(result.memberId));
+    // a phone's passkey, used on a computer by QR code, leaves the computer without one
+    if (result.memberId !== undefined && response.authenticatorAttachment === "platform") markPromptAnswered(passkeyPromptKey(result.memberId));
     return { status: "done", memberId: result.memberId };
   } catch (err) {
     if (errorName(err) === "NotAllowedError" || errorName(err) === "AbortError") return { status: "cancelled" };

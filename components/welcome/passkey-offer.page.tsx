@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { KeyIcon } from "@heroicons/react/24/outline";
 import { Button, MastheadGlow, useToast } from "@/components/shared";
 import { markPromptAnswered, passkeyPromptKey } from "@/lib/home-prompts";
-import { createPasskey } from "@/lib/passkey-client";
+import { createPasskey, PASSKEY_UNUSED } from "@/lib/passkey-client";
 
 const POINTS = [
   "No password to remember, and no waiting for a code.",
@@ -27,7 +27,8 @@ export function PasskeyOfferPage({ memberId }: { memberId: number }) {
     setBusy(true);
     const outcome = await createPasskey(memberId);
     setBusy(false);
-    if (outcome.status === "done") setCreated(true);
+    if (outcome.status === "done" || outcome.status === "exists") setCreated(true);
+    if (outcome.status === "cancelled") showToast({ tone: "info", title: "No passkey yet", message: PASSKEY_UNUSED });
     if (outcome.status === "failed") showToast({ tone: "error", title: "No passkey yet", message: outcome.error });
   }
 
