@@ -39,6 +39,7 @@ const PAIRS: [string, string, number][] = [
   ["on-action", "tint-leaf", 4.5],
   ["on-action", "tint-warn", 4.5],
   ["on-action", "tint-danger", 4.5],
+  ["on-action", "key", 4.5],
   ["paper", "teal", 4.5],
 ];
 

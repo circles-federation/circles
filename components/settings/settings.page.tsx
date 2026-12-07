@@ -1,6 +1,6 @@
 "use client";
 
-import { BellIcon, ClockIcon, SwatchIcon, UserCircleIcon } from "@heroicons/react/24/outline";
+import { BellIcon, ClockIcon, KeyIcon, SwatchIcon, UserCircleIcon } from "@heroicons/react/24/outline";
 import { MenuRow, PageContainer, Section, SectionGroup } from "@/components/shared";
 import { usePushSubscription } from "@/lib/hooks";
 import { useTheme } from "@/lib/theme";
@@ -49,6 +49,7 @@ export function SettingsPage({ notifications, availability }: SettingsPageProps)
             <MenuRow href="/profile/edit" icon={UserCircleIcon} label="Edit profile" detail="Your photo, bio, and more" />
             <MenuRow href="/settings/notifications" icon={BellIcon} label="Notifications" detail={summary} />
             <MenuRow href="/settings/availability" icon={ClockIcon} label="Meeting availability" detail={availabilitySummary(availability)} />
+            <MenuRow href="/settings/passkeys" icon={KeyIcon} label="Passkeys" detail="Sign in without a code" />
             <MenuRow href="/settings/appearance" icon={SwatchIcon} label="Appearance" detail={appearance ?? undefined} />
           </div>
         </Section>

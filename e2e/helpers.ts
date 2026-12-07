@@ -4,7 +4,7 @@ import { expect, type Browser, type BrowserContext, type Locator, type Page } fr
 const MAILPIT = process.env.MAILPIT_URL ?? "http://localhost:8025";
 
 // the six-digit code in the newest message to this address
-async function latestCode(email: string): Promise<string> {
+export async function latestCode(email: string): Promise<string> {
   let code: string | undefined;
   await expect
     .poll(async () => {
@@ -22,7 +22,13 @@ export async function signIn(page: Page, email: string) {
   await page.getByLabel("Email").fill(email);
   await page.getByRole("button", { name: "Send code" }).click();
   await page.getByLabel("One-time code").fill(await latestCode(email));
+  // a browser that can hold a passkey is offered one first
+  const offered = await page.evaluate(async () => !!window.PublicKeyCredential && (await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable()));
   await page.getByRole("button", { name: "Verify" }).click();
+  if (offered) {
+    await page.waitForURL("**/passkey");
+    await page.getByRole("button", { name: "Not now" }).click();
+  }
   await page.waitForURL("**/home");
 }
 

@@ -1,3 +1,4 @@
+import { passkey } from "@better-auth/passkey";
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { emailOTP } from "better-auth/plugins/email-otp";
@@ -6,7 +7,7 @@ import { db } from "./db/client";
 import * as schema from "./db/schema";
 import { LOGIN_CODE_MINUTES } from "./email/templates.util";
 
-/* The only file that imports "better-auth" — lib/auth.ts/lib/session.ts wrap
+/* The only file that imports "better-auth" and its plugins — lib/auth.ts/lib/session.ts wrap
    this behind the app's existing requestLoginCode/verifyLoginCode/logout/
    getCurrentUserId seam (see the wrapping rule in the plan), so no component
    or route ever needs to know Better Auth exists.
@@ -15,7 +16,11 @@ import { LOGIN_CODE_MINUTES } from "./email/templates.util";
    disableSignUp because this app doesn't create accounts on sign-in; a
    member without a matching seeded email should get the same "we don't
    recognize that email yet" rejection the old mock auth gave, not a new
-   account. The code is 6 digits and lives LOGIN_CODE_MINUTES (the email says
+   account. A passkey (WebAuthn) can be added to an account once signed in,
+   and signs in on its own, so the device must check who's holding it
+   (userVerification), and keep the passkey so no email need be typed
+   (residentKey). It's bound to BETTER_AUTH_URL's host, so changing that
+   host orphans every passkey. The code is 6 digits and lives LOGIN_CODE_MINUTES (the email says
    so too); Better Auth's own default of 3 wrong tries per code stays.
    sendVerificationOTP does nothing on purpose: Better Auth runs it as a
    background task and swallows any error from it, so a failed send would look
@@ -35,6 +40,10 @@ export const auth = betterAuth({
       expiresIn: LOGIN_CODE_MINUTES * 60,
       disableSignUp: true,
       async sendVerificationOTP() {},
+    }),
+    passkey({
+      rpName: "Circles",
+      authenticatorSelection: { residentKey: "required", userVerification: "required" },
     }),
     // must be last — forwards Set-Cookie headers from auth.api.* calls made
     // inside a Next.js Server Action via next/headers' cookies(), which is
