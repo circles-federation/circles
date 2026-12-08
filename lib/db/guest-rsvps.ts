@@ -8,7 +8,7 @@ import { getMemberByEmail } from "./members";
 import { eventGuestRsvps, eventShareLinks, events, guestCodeRequests, guestNotifications } from "./schema";
 import { cleanDeclineMessage, hasEnded, validateDeclineMessage } from "@/lib/events.util";
 import { awaitingConsent, isMeeting } from "@/lib/governance.util";
-import { validateGuest } from "@/lib/guest-rsvp.util";
+import { validateGuest, type GuestCodeProblem } from "@/lib/guest-rsvp.util";
 
 /* Someone without an account RSVPs to an event from its share link
    (/e/[token]): a name and an email address, proved theirs by a code emailed
@@ -17,7 +17,14 @@ import { validateGuest } from "@/lib/guest-rsvp.util";
    sees it. Public, so every limit lives here rather than in the form: a code
    goes to whatever address is typed, which is someone's real inbox. */
 
-export class GuestRsvpError extends UserFacingError {}
+export class GuestRsvpError extends UserFacingError {
+  constructor(
+    message: string,
+    readonly why?: GuestCodeProblem
+  ) {
+    super(message);
+  }
+}
 
 export const GUEST_CODE_MINUTES = 30;
 const CODE_MAX_ATTEMPTS = 5;
@@ -108,14 +115,14 @@ export async function startGuestRsvp(token: string, name: string, email: string,
   return { handle, code, email: address, eventTitle: event.title, declined };
 }
 
-// a fresh code for an RSVP that's waiting on one
-export async function renewGuestCode(handle: string): Promise<{ code: string; email: string; eventTitle: string; declined: boolean }> {
+// a fresh code for an RSVP that's waiting on one. The link it was asked from
+// goes into the email, so it must be a live one to that RSVP's event.
+export async function renewGuestCode(token: string, handle: string): Promise<{ code: string; email: string; eventTitle: string; declined: boolean }> {
+  const { event } = await openEventFor(token);
   const [row] = await db.select().from(eventGuestRsvps).where(eq(eventGuestRsvps.codeHandle, handle));
-  if (!row || !row.codeHash) throw new GuestRsvpError("That RSVP has expired — start again.");
+  if (!row || !row.codeHash || row.eventId !== event.id) throw new GuestRsvpError("That RSVP has expired — start again.");
   const wait = cooldownError(row.codeSentAt);
   if (wait) throw new GuestRsvpError(wait);
-  const event = await getEvent(row.eventId);
-  if (!event) throw new GuestRsvpError("That event doesn't exist.");
   const code = newCode();
   await db
     .update(eventGuestRsvps)
@@ -124,22 +131,49 @@ export async function renewGuestCode(handle: string): Promise<{ code: string; em
   return { code, email: row.email, eventTitle: event.title, declined: row.pendingDeclined ?? row.declined };
 }
 
+// says nothing about being on the list: a replaced code looks the same as a used one
+const spent = () => new GuestRsvpError("That code has already been used or replaced. Check your newest email, or RSVP again.", "spent");
+
+// the RSVP waiting under this handle, if the code is its own. A wrong code is
+// counted and comes back null rather than thrown, since throwing inside the
+// transaction would roll the count back.
+async function checkCode(tx: Tx, handle: string, code: string) {
+  const [row] = await tx.select().from(eventGuestRsvps).where(eq(eventGuestRsvps.codeHandle, handle)).for("update");
+  if (!row || !row.codeHash) throw spent();
+  if (row.codeAttempts >= CODE_MAX_ATTEMPTS) throw new GuestRsvpError("Too many wrong codes — send yourself a new one.", "renewable");
+  if (!row.codeExpiresAt || row.codeExpiresAt < new Date()) throw new GuestRsvpError("That code has expired — send yourself a new one.", "renewable");
+  if (!timingSafeEqual(Buffer.from(hashCode(code.trim())), Buffer.from(row.codeHash))) {
+    await tx.update(eventGuestRsvps).set({ codeAttempts: row.codeAttempts + 1 }).where(eq(eventGuestRsvps.id, row.id));
+    return null;
+  }
+  return row;
+}
+
+const WRONG_CODE = "That code doesn't match — check the email and try again.";
+
+// the answer a confirmed code would save: the one sent with it
+const waitingAnswer = (row: typeof eventGuestRsvps.$inferSelect) =>
+  row.pendingDeclined === null ? { declined: row.declined, message: row.message } : { declined: row.pendingDeclined, message: row.pendingMessage };
+
+// what the emailed link would confirm, shown before anything is: anyone can
+// type anyone's address into the form, so its owner sees the name, and any note
+// going out under it, first. Uses nothing up, since mail scanners open links.
+export async function peekGuestRsvp(token: string, handle: string, code: string): Promise<{ name: string; declined: boolean; message: string | null }> {
+  const { event } = await openEventFor(token);
+  const row = await db.transaction((tx) => checkCode(tx, handle, code));
+  // a link's code isn't mistyped: a wrong one is an older email's
+  if (!row || row.eventId !== event.id) throw spent();
+  return { name: row.name, ...waitingAnswer(row) };
+}
+
 // the emailed code makes the answer count, and shows the guest's first name in
 // the list of who's going, or of who isn't. Returns the RSVP's id, for the
 // browser that proved the address to keep.
 export async function confirmGuestRsvp(handle: string, code: string): Promise<string> {
-  // the wrong-code count is committed before the refusal is thrown, since
-  // throwing inside the transaction would roll the count back
   const confirmed = await db.transaction(async (tx) => {
-    const [row] = await tx.select().from(eventGuestRsvps).where(eq(eventGuestRsvps.codeHandle, handle)).for("update");
-    if (!row || !row.codeHash) throw new GuestRsvpError("That code has already been used, or has expired — start again.");
-    if (row.codeAttempts >= CODE_MAX_ATTEMPTS) throw new GuestRsvpError("Too many wrong codes — send yourself a new one.");
-    if (!row.codeExpiresAt || row.codeExpiresAt < new Date()) throw new GuestRsvpError("That code has expired — send yourself a new one.");
-    if (!timingSafeEqual(Buffer.from(hashCode(code.trim())), Buffer.from(row.codeHash))) {
-      await tx.update(eventGuestRsvps).set({ codeAttempts: row.codeAttempts + 1 }).where(eq(eventGuestRsvps.id, row.id));
-      return null;
-    }
-    const declined = row.pendingDeclined ?? row.declined;
+    const row = await checkCode(tx, handle, code);
+    if (!row) return null;
+    const { declined, message } = waitingAnswer(row);
     await tx
       .update(eventGuestRsvps)
       .set({
@@ -148,7 +182,7 @@ export async function confirmGuestRsvp(handle: string, code: string): Promise<st
         codeHandle: null,
         codeExpiresAt: null,
         declined,
-        message: row.pendingDeclined === null ? row.message : row.pendingMessage,
+        message,
         pendingDeclined: null,
         pendingMessage: null,
       })
@@ -157,7 +191,7 @@ export async function confirmGuestRsvp(handle: string, code: string): Promise<st
     await settleAnswer(tx, row.id, declined);
     return row.id;
   });
-  if (!confirmed) throw new GuestRsvpError("That code doesn't match — check the email and try again.");
+  if (!confirmed) throw new GuestRsvpError(WRONG_CODE);
   return confirmed;
 }
 
@@ -180,14 +214,15 @@ export async function cancelGuestRsvp(id: string): Promise<void> {
   await db.delete(eventGuestRsvps).where(eq(eventGuestRsvps.id, id));
 }
 
-// this browser's confirmed RSVP to the event, from the ids it holds
+// this browser's confirmed RSVP to the event, from the ids it holds: the one
+// confirmed here last (first in `ids`), where a shared device holds several
 export async function findGuestRsvp(ids: string[], eventId: string): Promise<{ id: string; name: string; declined: boolean; message: string | null } | null> {
   if (ids.length === 0) return null;
-  const [row] = await db
+  const rows = await db
     .select({ id: eventGuestRsvps.id, name: eventGuestRsvps.name, declined: eventGuestRsvps.declined, message: eventGuestRsvps.message })
     .from(eventGuestRsvps)
     .where(and(inArray(eventGuestRsvps.id, ids), eq(eventGuestRsvps.eventId, eventId), isNotNull(eventGuestRsvps.confirmedAt)));
-  return row ?? null;
+  return rows.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id))[0] ?? null;
 }
 
 // the confirmed guests' first names, in the order they RSVPed

@@ -1,19 +1,30 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import clsx from "clsx";
 import { CheckIcon, XMarkIcon } from "@heroicons/react/24/outline";
 import { DeclineDialog, DeclineMessageField } from "./decline-dialog";
 import { RsvpMenu } from "./rsvp-menu";
 import { Button, ButtonLink, ConfirmModal, Input, Label, Modal } from "@/components/shared";
-import { cancelGuestRsvpAction, confirmGuestRsvpAction, resendGuestRsvpCodeAction, setGuestAnswerAction, startGuestRsvpAction } from "@/lib/guest-rsvp";
-import { GUEST_NAME_MAX } from "@/lib/guest-rsvp.util";
+import { cancelGuestRsvpAction, confirmGuestRsvpAction, peekGuestRsvpAction, resendGuestRsvpCodeAction, setGuestAnswerAction, startGuestRsvpAction } from "@/lib/guest-rsvp";
+import { GUEST_NAME_MAX, parseGuestConfirm, type GuestCodeProblem } from "@/lib/guest-rsvp.util";
 
-type Step = "form" | "code" | "done";
+type Step = "form" | "code" | "link" | "done";
+
+// where the emailed link's dialog is: ready to confirm, unable to (see
+// GuestCodeProblem), unread because the server couldn't be, or sent a new email
+type LinkState = "ready" | GuestCodeProblem | "unread" | "resent";
+
+// takes the emailed link's code out of the address bar, once it's been dealt with
+function dropConfirmHash() {
+  // null, not the current state: Next passes its own state straight through
+  // without noticing the new URL, and its next refresh would put the code back
+  if (parseGuestConfirm(window.location.hash)) window.history.replaceState(null, "", window.location.pathname + window.location.search);
+}
 
 // what a call that never got there comes back as
-const UNREACHABLE = { ok: false as const, error: "Couldn't reach the server — try again." };
+const UNREACHABLE: { ok: false; error: string; why?: GuestCodeProblem } = { ok: false, error: "Couldn't reach the server — try again." };
 
 export interface GuestAnswered {
   id: string;
@@ -33,7 +44,8 @@ interface GuestRsvpProps {
 /* The public event page's RSVP: the same menu as a member's (Going, Can't go),
    and the dialog it opens that asks for a name and an email address (and, if
    they can't go, an optional note), checks the address with an emailed code,
-   and ends with the way into Circles (applying). Once this browser has
+   and ends with the way into Circles (applying). The email's link comes back
+   here and opens the dialog ready to confirm with one press. Once this browser has
    answered, the button says how, and can change it with no new code, or take
    it back. */
 export function GuestRsvp({ token, guest, readers }: GuestRsvpProps) {
@@ -55,10 +67,40 @@ export function GuestRsvp({ token, guest, readers }: GuestRsvpProps) {
   const [busy, setBusy] = useState(false);
   const [confirmingCancel, setConfirmingCancel] = useState(false);
 
+  const [link, setLink] = useState<LinkState>("ready");
+  useEffect(() => {
+    const emailed = parseGuestConfirm(window.location.hash);
+    if (!emailed) return;
+    let stale = false;
+    peekGuestRsvpAction(token, emailed.handle, emailed.code)
+      .catch(() => UNREACHABLE)
+      .then((result) => {
+        if (stale) return;
+        setHandle(emailed.handle);
+        if (result.ok) {
+          setCode(emailed.code);
+          setName(result.name);
+          setDeclined(result.declined);
+          setMessage(result.message ?? "");
+        }
+        setLink(result.ok ? "ready" : (result.why ?? "unread"));
+        setError(result.ok ? null : result.error);
+        setStep("link");
+        setOpen(true);
+      });
+    return () => {
+      stale = true;
+    };
+  }, [token]);
+
   function close() {
     setOpen(false);
-    // the page's list and button now show the RSVP
-    if (step === "done") router.refresh();
+    // an unread link stays in the address bar, so a reload can try it again
+    if (step === "link" && link === "unread") return;
+    dropConfirmHash();
+    // the page's list and button now show the RSVP, which may also have been
+    // confirmed from the emailed link in another tab
+    if (step !== "form") router.refresh();
   }
 
   async function handleStart(e: FormEvent) {
@@ -66,7 +108,7 @@ export function GuestRsvp({ token, guest, readers }: GuestRsvpProps) {
     if (busy) return;
     setBusy(true);
     setError(null);
-    const result = await startGuestRsvpAction(token, name, email, { declined, message });
+    const result = await startGuestRsvpAction(token, name, email, { declined, message }).catch(() => UNREACHABLE);
     setBusy(false);
     if (!result.ok) return setError(result.error);
     setHandle(result.handle);
@@ -79,28 +121,35 @@ export function GuestRsvp({ token, guest, readers }: GuestRsvpProps) {
     if (busy) return;
     setBusy(true);
     setError(null);
-    const result = await confirmGuestRsvpAction(handle, code);
+    const result = await confirmGuestRsvpAction(handle, code).catch(() => UNREACHABLE);
     setBusy(false);
-    if (!result.ok) return setError(result.error);
+    if (!result.ok) {
+      if (result.why) setLink(result.why);
+      return setError(result.error);
+    }
     setId(result.id);
     setStep("done");
+    dropConfirmHash();
   }
 
   async function handleResend() {
     if (busy) return;
     setBusy(true);
     setError(null);
-    const result = await resendGuestRsvpCodeAction(handle);
+    const result = await resendGuestRsvpCodeAction(token, handle).catch(() => UNREACHABLE);
     setBusy(false);
     if (!result.ok) return setError(result.error);
     setDevCode(result.code ?? null);
+    if (step === "link") setLink("resent");
   }
 
   function ask(cantGo: boolean) {
     setDeclined(cantGo);
     setStep("form");
+    setCode("");
     setError(null);
     setOpen(true);
+    dropConfirmHash();
   }
 
   async function change(answer: { declined: boolean; message?: string }): Promise<string | null> {
@@ -161,7 +210,7 @@ export function GuestRsvp({ token, guest, readers }: GuestRsvpProps) {
           <div className="px-6 pt-2 pb-6">
             {step === "form" && (
               <form onSubmit={handleStart}>
-                <p className="mb-4 font-serif text-base leading-normal text-body">No account needed. We&apos;ll email you a code to check the address is yours.</p>
+                <p className="mb-4 font-serif text-base leading-normal text-body">No account needed. We&apos;ll email you a link to check the address is yours.</p>
                 <p className="mb-4 font-serif text-sm leading-normal text-soft">
                   {declined ? "Members who can see this event will see your first name." : "Your first name will show on the list of who\u2019s going."} Your email is shown to no one. See the{" "}
                   <a href="/privacy" target="_blank" rel="noopener noreferrer" className="text-ink underline underline-offset-2">
@@ -182,7 +231,7 @@ export function GuestRsvp({ token, guest, readers }: GuestRsvpProps) {
                 )}
                 {error && <p className="mt-3 font-sans text-xs font-bold text-danger">{error}</p>}
                 <Button type="submit" disabled={busy || !name.trim() || !email.trim()} className="mt-5 w-full">
-                  {busy ? "Sending…" : "Send code"}
+                  {busy ? "Sending…" : "Send email"}
                 </Button>
               </form>
             )}
@@ -190,7 +239,7 @@ export function GuestRsvp({ token, guest, readers }: GuestRsvpProps) {
             {step === "code" && (
               <form onSubmit={handleConfirm}>
                 <p className="mb-4 font-serif text-base leading-normal text-body">
-                  We sent a code to <strong className="text-ink">{email.trim()}</strong>. Enter it to {declined ? "send your answer" : "RSVP"}.
+                  We emailed <strong className="text-ink">{email.trim()}</strong>. Tap the link there, or enter the code.
                 </p>
                 {devCode && (
                   <div className="mb-4 border border-dashed border-soft px-3 py-3 font-sans text-sm text-soft">
@@ -216,6 +265,46 @@ export function GuestRsvp({ token, guest, readers }: GuestRsvpProps) {
                 <Button type="button" variant="secondary" onClick={handleResend} disabled={busy} className="mt-3 w-full">
                   Send a new code
                 </Button>
+              </form>
+            )}
+
+            {step === "link" && (
+              <form onSubmit={handleConfirm}>
+                {link === "ready" && (
+                  <>
+                    <p className="mb-4 font-serif text-base leading-normal text-body">
+                      {declined ? "Say you can\u2019t go" : "RSVP"} as <strong className="text-ink">{name}</strong>?
+                    </p>
+                    {declined && message && (
+                      <>
+                        <p className="mb-1 font-serif text-sm text-soft">With this note to {readers}:</p>
+                        <blockquote className="mb-4 bg-wash px-3 py-2 font-serif text-base break-words whitespace-pre-wrap text-body">{message}</blockquote>
+                      </>
+                    )}
+                  </>
+                )}
+                {link === "resent" && <p className="font-serif text-base leading-normal text-body">We sent you a new email. Tap the link in it.</p>}
+                {error && link !== "resent" && <p className="font-sans text-xs font-bold text-danger">{error}</p>}
+                {link === "ready" && (
+                  <Button type="submit" disabled={busy} className="mt-3 w-full">
+                    {busy ? "Checking…" : declined ? "Send my answer" : "Confirm RSVP"}
+                  </Button>
+                )}
+                {link === "renewable" && (
+                  <Button type="button" onClick={handleResend} disabled={busy} className="mt-3 w-full">
+                    Send a new one
+                  </Button>
+                )}
+                {link === "spent" && !guest && (
+                  <Button type="button" onClick={() => ask(false)} className="mt-3 w-full">
+                    RSVP again
+                  </Button>
+                )}
+                {link === "unread" && (
+                  <Button type="button" onClick={() => window.location.reload()} className="mt-3 w-full">
+                    Try again
+                  </Button>
+                )}
               </form>
             )}
 

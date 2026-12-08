@@ -11,6 +11,7 @@ import {
   getGuestForStopPage,
   getVerifiedGuest,
   purgeGuestData,
+  peekGuestRsvp,
   renewGuestCode,
   startGuestRsvp,
   stopGuestEmails,
@@ -172,11 +173,50 @@ describe("a guest's RSVP", () => {
     for (let i = 0; i < 5; i++) await expect(confirmGuestRsvp(s.handle, "not the code")).rejects.toThrow(/doesn't match/);
     expect((await guestRsvpRow(s.id))?.attempts).toBe(5);
     await expect(confirmGuestRsvp(s.handle, s.code)).rejects.toThrow(/Too many wrong codes/);
-    await expect(renewGuestCode(s.handle)).rejects.toThrow(/just sent/);
+    await expect(renewGuestCode(token, s.handle)).rejects.toThrow(/just sent/);
     await ageGuestCode("event_guest_rsvps", s.id, "cooldown-over");
-    const fresh = await renewGuestCode(s.handle);
+    const fresh = await renewGuestCode(token, s.handle);
     await confirmGuestRsvp(s.handle, fresh.code);
     expect((await guestRsvpRow(s.id))?.confirmed).toBe(true);
+  });
+
+  it("shows what the emailed link would confirm without confirming it", async () => {
+    const { e, token } = await linked();
+    const s = await start(token, "Ona Park", "ona@example.test");
+    expect(await peekGuestRsvp(token, s.handle, s.code)).toEqual({ name: "Ona Park", declined: false, message: null });
+    expect(await peekGuestRsvp(token, s.handle, s.code)).toEqual({ name: "Ona Park", declined: false, message: null });
+    expect(await confirmedGuestNames(e.id)).toEqual([]);
+    await confirmGuestRsvp(s.handle, s.code);
+    await expect(peekGuestRsvp(token, s.handle, s.code)).rejects.toThrow(/already been used/);
+  });
+
+  it("counts wrong codes against the lookup too, and keeps it to the link's own event", async () => {
+    const { token } = await linked();
+    const other = await linked();
+    const s = await start(token, "Ona", "ona@example.test");
+    await expect(peekGuestRsvp(other.token, s.handle, s.code)).rejects.toThrow(/already been used/);
+    await ageGuestCode("event_guest_rsvps", s.id, "cooldown-over");
+    await expect(renewGuestCode(other.token, s.handle)).rejects.toThrow(/start again/);
+    await expect(renewGuestCode("nope", s.handle)).rejects.toThrow(/doesn't lead to an event/);
+    for (let i = 0; i < 5; i++) await expect(peekGuestRsvp(token, s.handle, "000000x")).rejects.toMatchObject({ why: "spent" });
+    await expect(peekGuestRsvp(token, s.handle, s.code)).rejects.toMatchObject({ why: "renewable" });
+    await expect(confirmGuestRsvp(s.handle, s.code)).rejects.toThrow(/Too many wrong codes/);
+  });
+
+  it("shows the note that would go out under their name", async () => {
+    const { token } = await linked();
+    const s = await startGuestRsvp(token, "Ona", "ona@example.test", { declined: true, message: "Away that week" });
+    expect(await peekGuestRsvp(token, s.handle, s.code)).toEqual({ name: "Ona", declined: true, message: "Away that week" });
+  });
+
+  it("finds the RSVP confirmed in this browser last, where it holds two", async () => {
+    const { e, token } = await linked();
+    const a = await start(token, "Ona", "ona@example.test");
+    const b = await start(token, "Ben", "ben@example.test");
+    await confirmGuestRsvp(a.handle, a.code);
+    await confirmGuestRsvp(b.handle, b.code);
+    expect((await findGuestRsvp([b.id, a.id], e.id))?.name).toBe("Ben");
+    expect((await findGuestRsvp([a.id, b.id], e.id))?.name).toBe("Ona");
   });
 
   it("refuses an expired code", async () => {

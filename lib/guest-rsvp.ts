@@ -2,11 +2,11 @@
 
 import { cookies } from "next/headers";
 import { after } from "next/server";
-import { cancelGuestRsvp, confirmGuestRsvp, GUEST_CODE_MINUTES, GuestRsvpError, renewGuestCode, setGuestAnswer, startGuestRsvp, stopGuestEmails, type GuestAnswer } from "@/lib/db/guest-rsvps";
+import { cancelGuestRsvp, confirmGuestRsvp, GUEST_CODE_MINUTES, GuestRsvpError, peekGuestRsvp, renewGuestCode, setGuestAnswer, startGuestRsvp, stopGuestEmails, type GuestAnswer } from "@/lib/db/guest-rsvps";
 import { takeAllowance } from "@/lib/code-allowance";
 import { sendEmail } from "@/lib/email";
 import { guestRsvpCodeEmail } from "@/lib/email/templates.util";
-import { GUEST_COOKIE, guestIdsFrom, validateGuest } from "@/lib/guest-rsvp.util";
+import { GUEST_COOKIE, guestConfirmHash, guestIdsFrom, validateGuest, type GuestCodeProblem } from "@/lib/guest-rsvp.util";
 import { deliverEventNotifications } from "@/lib/notify";
 
 /* The Server Actions the public event page (/e/[token]) calls to RSVP without
@@ -17,13 +17,25 @@ import { deliverEventNotifications } from "@/lib/notify";
    change it or take it back, so the id is only given out once a code has been
    entered; before that the RSVP goes by a handle. */
 
-type Result<T = object> = ({ ok: true } & T) | { ok: false; error: string };
+type Failure = { ok: false; error: string; why?: GuestCodeProblem };
+type Result<T = object> = ({ ok: true } & T) | Failure;
 
 const devCode = (code: string) => (process.env.NODE_ENV === "production" ? {} : { code });
 
-async function sendCode(to: string, code: string, eventTitle: string, declined: boolean): Promise<string | null> {
+const appUrl = (process.env.BETTER_AUTH_URL ?? "http://localhost:3000").replace(/\/$/, "");
+
+// what startGuestRsvp and renewGuestCode hand back to be emailed
+interface Sending {
+  email: string;
+  code: string;
+  eventTitle: string;
+  declined: boolean;
+}
+
+async function sendCode(token: string, handle: string, { email, code, eventTitle, declined }: Sending): Promise<string | null> {
   try {
-    await sendEmail({ to, ...guestRsvpCodeEmail(code, GUEST_CODE_MINUTES, eventTitle, declined) });
+    const url = `${appUrl}/e/${encodeURIComponent(token)}${guestConfirmHash(handle, code)}`;
+    await sendEmail({ to: email, ...guestRsvpCodeEmail(code, GUEST_CODE_MINUTES, eventTitle, url, declined) });
     return null;
   } catch (err) {
     console.error("Couldn't send an RSVP code:", err);
@@ -31,8 +43,8 @@ async function sendCode(to: string, code: string, eventTitle: string, declined: 
   }
 }
 
-function failure(err: unknown, what: string): { ok: false; error: string } {
-  if (err instanceof GuestRsvpError) return { ok: false, error: err.message };
+function failure(err: unknown, what: string): Failure {
+  if (err instanceof GuestRsvpError) return { ok: false, error: err.message, why: err.why };
   console.error(`Couldn't ${what}:`, err);
   return { ok: false, error: "Something went wrong — try again in a moment." };
 }
@@ -44,21 +56,30 @@ export async function startGuestRsvpAction(token: string, name: string, email: s
     if (problem) return { ok: false, error: problem };
     await takeAllowance();
     const started = await startGuestRsvp(token, name, email, answer);
-    const failed = await sendCode(started.email, started.code, started.eventTitle, started.declined);
+    const failed = await sendCode(token, started.handle, started);
     return failed ? { ok: false, error: failed } : { ok: true, handle: started.handle, ...devCode(started.code) };
   } catch (err) {
     return failure(err, "start a guest RSVP");
   }
 }
 
-export async function resendGuestRsvpCodeAction(handle: string): Promise<Result<{ code?: string }>> {
+export async function resendGuestRsvpCodeAction(token: string, handle: string): Promise<Result<{ code?: string }>> {
   try {
     await takeAllowance();
-    const renewed = await renewGuestCode(handle);
-    const failed = await sendCode(renewed.email, renewed.code, renewed.eventTitle, renewed.declined);
+    const renewed = await renewGuestCode(token, handle);
+    const failed = await sendCode(token, handle, renewed);
     return failed ? { ok: false, error: failed } : { ok: true, ...devCode(renewed.code) };
   } catch (err) {
     return failure(err, "resend a guest RSVP code");
+  }
+}
+
+// opening the emailed link only reads; confirming takes a press
+export async function peekGuestRsvpAction(token: string, handle: string, code: string): Promise<Result<{ name: string; declined: boolean; message: string | null }>> {
+  try {
+    return { ok: true, ...(await peekGuestRsvp(token, handle, code)) };
+  } catch (err) {
+    return failure(err, "read a guest RSVP");
   }
 }
 

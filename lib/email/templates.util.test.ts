@@ -233,8 +233,17 @@ describe("proposalEmail", () => {
 });
 
 describe("one-time codes and decisions", () => {
+  const LINK = "https://circles.test/e/abc#confirm=handle.654321";
+
+  it("gives a guest a link that says what it will do", () => {
+    const going = guestRsvpCodeEmail("654321", 30, "Seed swap", LINK);
+    expect(going.text).toContain(`Confirm RSVP: ${LINK}`);
+    expect(going.html).toContain(`href="${LINK}"`);
+    expect(guestRsvpCodeEmail("654321", 30, "Seed swap", LINK, true).text).toContain(`Send my answer: ${LINK}`);
+  });
+
   it("each carry their code and how long it lasts", () => {
-    for (const mail of [applicationCodeEmail("654321", 30), guestRsvpCodeEmail("654321", 30, "Seed swap"), guestMessageCodeEmail("654321", 30, "Garden")]) {
+    for (const mail of [applicationCodeEmail("654321", 30), guestRsvpCodeEmail("654321", 30, "Seed swap", LINK), guestMessageCodeEmail("654321", 30, "Garden")]) {
       expect(mail.text).toContain("654321");
       expect(mail.text).toContain("30");
       expect(mail.html).toContain("654321");
@@ -242,7 +251,7 @@ describe("one-time codes and decisions", () => {
   });
 
   it("names what a guest is confirming, escaped", () => {
-    expect(guestRsvpCodeEmail("123456", 30, EVIL).html).not.toMatch(raw);
+    expect(guestRsvpCodeEmail("123456", 30, EVIL, LINK).html).not.toMatch(raw);
     expect(guestMessageCodeEmail("123456", 30, EVIL).html).not.toMatch(raw);
   });
 
