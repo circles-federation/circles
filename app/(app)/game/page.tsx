@@ -26,7 +26,7 @@ export default function Page() {
   if (!canPlayHiNeighbor(members, profile.homeCircleId, profile.id)) {
     return (
       <PageContainer size="normal">
-        <EmptyState action={{ label: profile.homeCircleId ? "Your neighborhood" : "Browse circles", href: home }}>Hi, neighbor is ready once three neighbors have joined.</EmptyState>
+        <EmptyState action={{ label: profile.homeCircleId ? "Your neighborhood" : "Browse circles", href: home }}>{profile.homeCircleId ? "Hi, neighbor is ready once three neighbors have joined." : "Hi, neighbor needs a neighborhood, and you’re not in one yet."}</EmptyState>
       </PageContainer>
     );
   }

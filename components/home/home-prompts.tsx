@@ -35,7 +35,7 @@ function useNotNow(key: string): [boolean, () => void] {
    browser can (the rest work better installed), then turning on push (it's about this device, and can only be asked in
    answer to a tap), then Hi, neighbor, once there are enough neighbors, then filling in a profile that's still as applying left
    it, then saying when you can do meetings.
-   Playing is an answer to the game's card. Each leaves the deck once it's
+   Playing the game, from anywhere, answers its card. Each leaves the deck once it's
    answered or no longer applies; the profile and availability prompts' main
    buttons aren't answers, since they go once there's something filled in.
    Nothing shows until this device's push status is known, so the deck
@@ -63,15 +63,7 @@ export function HomePrompts() {
       body: "Play Hi, neighbor to learn names and faces.",
       actions: (
         <>
-          <Button
-            size="compact"
-            onClick={() => {
-              dismissGame();
-              router.push("/game");
-            }}
-          >
-            Play
-          </Button>
+          <Button size="compact" onClick={() => router.push("/game")}>Play</Button>
           <Button size="compact" variant="secondary" onClick={dismissGame}>Not now</Button>
         </>
       ),
