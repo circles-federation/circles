@@ -51,6 +51,9 @@ test("a guest confirms an RSVP from the link in their email", async ({ browser }
   await expect(mail.getByText("RSVP as Ona Park?")).toBeVisible();
   await mail.getByRole("button", { name: "Confirm RSVP" }).click();
   await expect(mail.getByText("You’re going, Ona.")).toBeVisible();
+  // closing shows the RSVP without a reload, and a reload keeps it
+  await mail.getByRole("button", { name: "Close" }).click();
+  await expect(mail.getByRole("button", { name: /You’re going/ })).toBeVisible();
   await mail.reload();
   await expect(mail.getByRole("button", { name: /You’re going/ })).toBeVisible();
   await guest.close();
@@ -63,10 +66,13 @@ test("a guest sees their note first, and the link's code leaves the address bar 
   await expect(mail.getByText("Say you can’t go as Ona Park?")).toBeVisible();
   await expect(mail.getByText("Away that week")).toBeVisible();
   // closing refreshes the page, which mustn't put the code back
-  const refreshed = mail.waitForResponse((r) => r.request().headers()["rsc"] === "1");
+  const page = new URL(link).pathname;
+  const refreshed = mail.waitForResponse((r) => r.request().headers()["rsc"] === "1" && new URL(r.url()).pathname === page);
   await mail.getByRole("button", { name: "Close" }).click();
-  await (await refreshed).finished();
-  await mail.waitForTimeout(500);
+  await refreshed;
+  // nothing on screen changes, and the response can't be waited to its end:
+  // Chromium may count one Next has read as aborted
+  await mail.waitForTimeout(1000);
   expect(mail.url()).not.toContain("#");
 
   await mail.goto("about:blank");
