@@ -879,15 +879,17 @@ export function applicationCodeEmail(code: string, minutes: number): Body {
 }
 
 // confirms a guest's email is really theirs, before their name joins an event's list
-export function guestRsvpCodeEmail(code: string, minutes: number, eventTitle: string, declined = false): Body {
+export function guestRsvpCodeEmail(code: string, minutes: number, eventTitle: string, url: string, declined = false): Body {
   const purpose = declined ? `say you can't go to ${eventTitle}` : `RSVP to ${eventTitle}`;
-  const expiry = `Enter it on the event page to ${purpose}. It expires in ${minutes} minutes.`;
-  const ignore = `If you didn't ask to RSVP, you can ignore this email — nothing happens without this code.`;
+  const action = declined ? "Send my answer" : "Confirm RSVP";
+  const expiry = `Or enter the code on the event page to ${purpose}. Both expire in ${minutes} minutes.`;
+  const ignore = `If you didn't ask to RSVP, you can ignore this email — nothing happens unless you confirm.`;
   return {
     subject: `Confirm your RSVP to ${eventTitle}`,
-    text: `Confirm your RSVP\n\n    ${code}\n\n${expiry}\n\n${ignore}`,
+    text: `Confirm your RSVP\n\n${action}: ${url}\n\n    ${code}\n\n${expiry}\n\n${ignore}`,
     html: shell(
       applicationMasthead("Confirm your RSVP on") +
+        `<tr><td style="padding-top:28px"><a href="${esc(url)}" style="display:inline-block;background:${INK};color:#ffffff;font-family:${SANS};font-size:12px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;text-decoration:none;padding:14px 22px">${action}</a></td></tr>` +
         `<tr><td style="padding:28px 0 24px"><div style="border:2px solid ${INK};padding:26px 16px 26px 24px;text-align:center;font-family:${SANS};font-size:52px;font-weight:800;letter-spacing:0.16em;line-height:1;color:${INK}">${code}</div></td></tr>` +
         paragraph(esc(expiry)) +
         footnote(ignore)

@@ -17,6 +17,22 @@ export async function latestCode(email: string): Promise<string> {
   return code!;
 }
 
+// the first link in the newest message to this address
+export async function latestLink(email: string): Promise<string> {
+  let link: string | undefined;
+  await expect
+    .poll(async () => {
+      const res = await fetch(`${MAILPIT}/api/v1/search?query=${encodeURIComponent(`to:${email}`)}&limit=1`);
+      const { messages } = (await res.json()) as { messages: { ID: string }[] };
+      if (!messages[0]) return undefined;
+      const message = (await (await fetch(`${MAILPIT}/api/v1/message/${messages[0].ID}`)).json()) as { Text: string };
+      link = message.Text.match(/https?:\/\/\S+/)?.[0];
+      return link;
+    }, { message: `a link emailed to ${email}` })
+    .toBeTruthy();
+  return link!;
+}
+
 export async function signIn(page: Page, email: string) {
   await page.goto("/");
   await page.getByLabel("Email").fill(email);

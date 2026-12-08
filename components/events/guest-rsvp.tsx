@@ -1,16 +1,21 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import clsx from "clsx";
 import { CheckIcon, XMarkIcon } from "@heroicons/react/24/outline";
 import { DeclineDialog, DeclineMessageField } from "./decline-dialog";
 import { RsvpMenu } from "./rsvp-menu";
 import { Button, ButtonLink, ConfirmModal, Input, Label, Modal } from "@/components/shared";
-import { cancelGuestRsvpAction, confirmGuestRsvpAction, resendGuestRsvpCodeAction, setGuestAnswerAction, startGuestRsvpAction } from "@/lib/guest-rsvp";
-import { GUEST_NAME_MAX } from "@/lib/guest-rsvp.util";
+import { cancelGuestRsvpAction, confirmGuestRsvpAction, peekGuestRsvpAction, resendGuestRsvpCodeAction, setGuestAnswerAction, startGuestRsvpAction } from "@/lib/guest-rsvp";
+import { GUEST_NAME_MAX, parseGuestConfirm } from "@/lib/guest-rsvp.util";
 
-type Step = "form" | "code" | "done";
+type Step = "form" | "code" | "link" | "done";
+
+// takes the emailed link's code out of the address bar, once it's been dealt with
+function dropConfirmHash() {
+  if (parseGuestConfirm(window.location.hash)) window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
+}
 
 // what a call that never got there comes back as
 const UNREACHABLE = { ok: false as const, error: "Couldn't reach the server — try again." };
@@ -33,7 +38,8 @@ interface GuestRsvpProps {
 /* The public event page's RSVP: the same menu as a member's (Going, Can't go),
    and the dialog it opens that asks for a name and an email address (and, if
    they can't go, an optional note), checks the address with an emailed code,
-   and ends with the way into Circles (applying). Once this browser has
+   and ends with the way into Circles (applying). The email's link comes back
+   here and opens the dialog ready to confirm with one press. Once this browser has
    answered, the button says how, and can change it with no new code, or take
    it back. */
 export function GuestRsvp({ token, guest, readers }: GuestRsvpProps) {
@@ -55,10 +61,38 @@ export function GuestRsvp({ token, guest, readers }: GuestRsvpProps) {
   const [busy, setBusy] = useState(false);
   const [confirmingCancel, setConfirmingCancel] = useState(false);
 
+  const answered = guest !== null;
+  useEffect(() => {
+    const link = parseGuestConfirm(window.location.hash);
+    if (!link) return;
+    let stale = false;
+    peekGuestRsvpAction(token, link.handle, link.code)
+      .catch(() => UNREACHABLE)
+      .then((result) => {
+        if (stale) return;
+        // a link already used, in a browser that holds the answer, has nothing to say
+        if (!result.ok && answered) return dropConfirmHash();
+        if (result.ok) {
+          setHandle(link.handle);
+          setCode(link.code);
+          setName(result.name);
+          setDeclined(result.declined);
+        }
+        setError(result.ok ? null : result.error);
+        setStep("link");
+        setOpen(true);
+      });
+    return () => {
+      stale = true;
+    };
+  }, [token, answered]);
+
   function close() {
     setOpen(false);
-    // the page's list and button now show the RSVP
-    if (step === "done") router.refresh();
+    dropConfirmHash();
+    // the page's list and button now show the RSVP, which may also have been
+    // confirmed from the emailed link in another tab
+    if (step !== "form") router.refresh();
   }
 
   async function handleStart(e: FormEvent) {
@@ -84,13 +118,14 @@ export function GuestRsvp({ token, guest, readers }: GuestRsvpProps) {
     if (!result.ok) return setError(result.error);
     setId(result.id);
     setStep("done");
+    dropConfirmHash();
   }
 
   async function handleResend() {
     if (busy) return;
     setBusy(true);
     setError(null);
-    const result = await resendGuestRsvpCodeAction(handle);
+    const result = await resendGuestRsvpCodeAction(token, handle);
     setBusy(false);
     if (!result.ok) return setError(result.error);
     setDevCode(result.code ?? null);
@@ -161,7 +196,7 @@ export function GuestRsvp({ token, guest, readers }: GuestRsvpProps) {
           <div className="px-6 pt-2 pb-6">
             {step === "form" && (
               <form onSubmit={handleStart}>
-                <p className="mb-4 font-serif text-base leading-normal text-body">No account needed. We&apos;ll email you a code to check the address is yours.</p>
+                <p className="mb-4 font-serif text-base leading-normal text-body">No account needed. We&apos;ll email you a link to check the address is yours.</p>
                 <p className="mb-4 font-serif text-sm leading-normal text-soft">
                   {declined ? "Members who can see this event will see your first name." : "Your first name will show on the list of who\u2019s going."} Your email is shown to no one. See the{" "}
                   <a href="/privacy" target="_blank" rel="noopener noreferrer" className="text-ink underline underline-offset-2">
@@ -182,7 +217,7 @@ export function GuestRsvp({ token, guest, readers }: GuestRsvpProps) {
                 )}
                 {error && <p className="mt-3 font-sans text-xs font-bold text-danger">{error}</p>}
                 <Button type="submit" disabled={busy || !name.trim() || !email.trim()} className="mt-5 w-full">
-                  {busy ? "Sending…" : "Send code"}
+                  {busy ? "Sending…" : "Send email"}
                 </Button>
               </form>
             )}
@@ -190,7 +225,7 @@ export function GuestRsvp({ token, guest, readers }: GuestRsvpProps) {
             {step === "code" && (
               <form onSubmit={handleConfirm}>
                 <p className="mb-4 font-serif text-base leading-normal text-body">
-                  We sent a code to <strong className="text-ink">{email.trim()}</strong>. Enter it to {declined ? "send your answer" : "RSVP"}.
+                  We emailed <strong className="text-ink">{email.trim()}</strong>. Tap the link there, or enter the code.
                 </p>
                 {devCode && (
                   <div className="mb-4 border border-dashed border-soft px-3 py-3 font-sans text-sm text-soft">
@@ -216,6 +251,22 @@ export function GuestRsvp({ token, guest, readers }: GuestRsvpProps) {
                 <Button type="button" variant="secondary" onClick={handleResend} disabled={busy} className="mt-3 w-full">
                   Send a new code
                 </Button>
+              </form>
+            )}
+
+            {step === "link" && (
+              <form onSubmit={handleConfirm}>
+                {code && (
+                  <p className="mb-4 font-serif text-base leading-normal text-body">
+                    {declined ? "Say you can\u2019t go" : "RSVP"} as <strong className="text-ink">{name}</strong>?
+                  </p>
+                )}
+                {error && <p className="font-sans text-xs font-bold text-danger">{error}</p>}
+                {code && (
+                  <Button type="submit" disabled={busy} className="mt-3 w-full">
+                    {busy ? "Checking…" : declined ? "Send my answer" : "Confirm RSVP"}
+                  </Button>
+                )}
               </form>
             )}
 

@@ -18,3 +18,13 @@ export function validateGuest(name: string, email: string): string | null {
   if (!EMAIL_SHAPE.test(email.trim())) return "Enter an email address, like you@example.com.";
   return null;
 }
+
+/* The emailed link that confirms an RSVP (/e/[token]#confirm=…) carries the
+   same handle and code the dialog would send. After the "#", so neither reaches
+   a server log. */
+export const guestConfirmHash = (handle: string, code: string) => `#confirm=${handle}.${code}`;
+
+export function parseGuestConfirm(hash: string): { handle: string; code: string } | null {
+  const [, handle, code] = /^#confirm=([0-9a-f-]{36})\.(\d{6})$/.exec(hash) ?? [];
+  return handle && code ? { handle, code } : null;
+}
