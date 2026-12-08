@@ -17,6 +17,18 @@ export function shuffle<T>(arr: T[]): T[] {
   return a;
 }
 
+// the people a game quizzes you on: everyone in your neighborhood but you
+export function neighborsOf(members: Member[], homeCircleId: string | null, excludeId: number): Member[] {
+  return members.filter((m) => homeCircleId !== null && m.homeCircleId === homeCircleId && m.id !== excludeId);
+}
+
+// fewer than this and there are hardly any names to choose between
+export const MIN_NEIGHBORS = 3;
+
+export function canPlayHiNeighbor(members: Member[], homeCircleId: string | null, excludeId: number): boolean {
+  return neighborsOf(members, homeCircleId, excludeId).length >= MIN_NEIGHBORS;
+}
+
 /* A game of Hi, neighbor: up to GAME_SIZE of the player's own neighbors (not
    themselves, whom they know), each with their name among up to three
    others'. Those they missed last time (`missedFirst`) come first, the rest
@@ -24,7 +36,7 @@ export function shuffle<T>(arr: T[]): T[] {
    build it in the browser only: built on the server too, the two wouldn't
    match. */
 export function buildRounds(members: Member[], homeCircleId: string | null, excludeId: number, missedFirst: number[] = []): Round[] {
-  const neighbors = members.filter((m) => homeCircleId !== null && m.homeCircleId === homeCircleId && m.id !== excludeId);
+  const neighbors = neighborsOf(members, homeCircleId, excludeId);
   const missed = shuffle(neighbors.filter((m) => missedFirst.includes(m.id)));
   const rest = shuffle(neighbors.filter((m) => !missedFirst.includes(m.id)));
   return shuffle([...missed, ...rest].slice(0, GAME_SIZE)).map((person) => {

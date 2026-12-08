@@ -5,6 +5,7 @@ import { GameResultsPage } from "./game-results.page";
 import { GameRoundPage } from "./game-round.page";
 import { bestStreak, buildRounds, type Round } from "@/lib/game.util";
 import { readGameMemory, writeGameMemory } from "@/lib/hi-neighbor";
+import { gamePromptKey, markPromptAnswered } from "@/lib/home-prompts";
 import type { Member, Profile } from "@/lib/types";
 
 interface HiNeighborPageProps {
@@ -32,6 +33,11 @@ export function HiNeighborPage({ members, profile, onExit }: HiNeighborPageProps
   const [done, setDone] = useState(false);
   // the best streak before this game, so the end can say when it's beaten
   const [bestBefore, setBestBefore] = useState(memory.best);
+
+  // however they got here, Home needn't offer the game any more
+  useEffect(() => {
+    markPromptAnswered(gamePromptKey(profile.id));
+  }, [profile.id]);
 
   const round = rounds[idx];
   const right = picked !== null && picked === round?.person.name;

@@ -3,11 +3,13 @@
 import { useMemo, useState } from "react";
 import { EmptyState, FolderGrid, PageContainer, SearchWithFilter } from "@/components/shared";
 import { CircleCard } from "./circle-card";
+import { HiNeighborCard } from "./hi-neighbor-card";
 import { MemberCard } from "./member-card";
 import { NeighborhoodBulletin } from "./neighborhood-bulletin";
 import { ParentCircle } from "./parent-circle";
 import { ProposalBanner } from "./proposal-banner";
 import { useAppState } from "@/components/providers/app-state-provider";
+import { canPlayHiNeighbor } from "@/lib/game.util";
 import { circleChildren, circleDescendantIds, circleIsPrivate, indexCircles, isGroup } from "@/lib/circles.util";
 import type { Circle, Member, Profile } from "@/lib/types";
 
@@ -122,6 +124,7 @@ export function NeighborhoodPage({ circle, circles, members, profile, onOpenCirc
             {openProposals.map((p) => <ProposalBanner key={p.id} proposal={p} memberId={profile.id} />)}
           </div>
         )}
+        {!searching && typeFilter.length === 0 && circle.id === profile.homeCircleId && canPlayHiNeighbor(members, circle.id, profile.id) && <HiNeighborCard />}
         {/* what its Circles have posted for everyone who lives here: like the
             proposals, not something search or the filter matches */}
         {!searching && typeFilter.length === 0 && <NeighborhoodBulletin neighborhood={circle} onPropose={onProposePost} />}

@@ -5,12 +5,13 @@ import { HiNeighborPage } from "@/components/game/hi-neighbor.page";
 import { useAppState } from "@/components/providers/app-state-provider";
 import { useGoBack } from "@/components/providers/back-handler-provider";
 import { EmptyState, PageContainer } from "@/components/shared";
+import { canPlayHiNeighbor } from "@/lib/game.util";
 import { useMembers } from "@/lib/hooks";
 
 const noSubscribe = () => () => {};
 
-// Hi, neighbor, played from your own neighborhood's page, so that's where it
-// goes back to when there's no page behind it (opened by a link, or reloaded)
+// Hi, neighbor. With no page behind it (opened by a link, or reloaded) it goes
+// back to your own neighborhood's page
 export default function Page() {
   const members = useMembers();
   const { profile } = useAppState();
@@ -20,12 +21,12 @@ export default function Page() {
   // server as well, the two wouldn't match
   const inBrowser = useSyncExternalStore(noSubscribe, () => true, () => false);
 
-  // it quizzes you on everyone in your neighborhood but you; the menu only
-  // offers it once there's someone, but the URL can still be opened
-  if (!members.some((m) => profile.homeCircleId !== null && m.homeCircleId === profile.homeCircleId && m.id !== profile.id)) {
+  // it's only offered once there are enough neighbors, but the URL can still be
+  // opened
+  if (!canPlayHiNeighbor(members, profile.homeCircleId, profile.id)) {
     return (
       <PageContainer size="normal">
-        <EmptyState action={{ label: profile.homeCircleId ? "Your neighborhood" : "Browse circles", href: home }}>No neighbors to meet yet. Hi, neighbor is ready once someone else lives in your neighborhood.</EmptyState>
+        <EmptyState action={{ label: profile.homeCircleId ? "Your neighborhood" : "Browse circles", href: home }}>{profile.homeCircleId ? "Hi, neighbor is ready once three neighbors have joined." : "Hi, neighbor needs a neighborhood, and you’re not in one yet."}</EmptyState>
       </PageContainer>
     );
   }
