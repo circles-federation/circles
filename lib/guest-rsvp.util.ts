@@ -19,6 +19,10 @@ export function validateGuest(name: string, email: string): string | null {
   return null;
 }
 
+// why a code can't be used: it's gone (used, or replaced by a newer one), or
+// it's still waiting and a new one can be sent for the same answer
+export type GuestCodeProblem = "spent" | "renewable";
+
 /* The emailed link that confirms an RSVP (/e/[token]#confirm=…) carries the
    same handle and code the dialog would send. After the "#", so neither reaches
    a server log. */

@@ -6,7 +6,7 @@ import { cancelGuestRsvp, confirmGuestRsvp, GUEST_CODE_MINUTES, GuestRsvpError, 
 import { takeAllowance } from "@/lib/code-allowance";
 import { sendEmail } from "@/lib/email";
 import { guestRsvpCodeEmail } from "@/lib/email/templates.util";
-import { GUEST_COOKIE, guestConfirmHash, guestIdsFrom, validateGuest } from "@/lib/guest-rsvp.util";
+import { GUEST_COOKIE, guestConfirmHash, guestIdsFrom, validateGuest, type GuestCodeProblem } from "@/lib/guest-rsvp.util";
 import { deliverEventNotifications } from "@/lib/notify";
 
 /* The Server Actions the public event page (/e/[token]) calls to RSVP without
@@ -17,7 +17,8 @@ import { deliverEventNotifications } from "@/lib/notify";
    change it or take it back, so the id is only given out once a code has been
    entered; before that the RSVP goes by a handle. */
 
-type Result<T = object> = ({ ok: true } & T) | { ok: false; error: string };
+type Failure = { ok: false; error: string; why?: GuestCodeProblem };
+type Result<T = object> = ({ ok: true } & T) | Failure;
 
 const devCode = (code: string) => (process.env.NODE_ENV === "production" ? {} : { code });
 
@@ -42,8 +43,8 @@ async function sendCode(token: string, handle: string, { email, code, eventTitle
   }
 }
 
-function failure(err: unknown, what: string): { ok: false; error: string } {
-  if (err instanceof GuestRsvpError) return { ok: false, error: err.message };
+function failure(err: unknown, what: string): Failure {
+  if (err instanceof GuestRsvpError) return { ok: false, error: err.message, why: err.why };
   console.error(`Couldn't ${what}:`, err);
   return { ok: false, error: "Something went wrong — try again in a moment." };
 }
@@ -74,7 +75,7 @@ export async function resendGuestRsvpCodeAction(token: string, handle: string): 
 }
 
 // opening the emailed link only reads; confirming takes a press
-export async function peekGuestRsvpAction(token: string, handle: string, code: string): Promise<Result<{ name: string; declined: boolean }>> {
+export async function peekGuestRsvpAction(token: string, handle: string, code: string): Promise<Result<{ name: string; declined: boolean; message: string | null }>> {
   try {
     return { ok: true, ...(await peekGuestRsvp(token, handle, code)) };
   } catch (err) {
