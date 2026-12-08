@@ -7,6 +7,7 @@
 export const PUSH_PROMPT_KEY = "circles.pushPromptAnswered";
 export const INSTALL_PROMPT_KEY = "circles.installPromptAnswered";
 export const profilePromptKey = (memberId: number) => `circles.profilePromptAnswered.${memberId}`;
+export const gamePromptKey = (memberId: number) => `circles.gamePromptAnswered.${memberId}`;
 export const availabilityPromptKey = (memberId: number) => `circles.availabilityPromptAnswered.${memberId}`;
 
 // the full-screen offer of a passkey after signing in with a code

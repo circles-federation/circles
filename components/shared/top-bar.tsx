@@ -10,6 +10,7 @@ import { useAppState } from "@/components/providers/app-state-provider";
 import { useChat } from "@/components/providers/chat-provider";
 import { useGoBack, useRunBackHandler } from "@/components/providers/back-handler-provider";
 import { useCurrentTopBarAction, useCurrentTopBarMenu } from "@/components/providers/top-bar-action-provider";
+import { canPlayHiNeighbor } from "@/lib/game.util";
 import { openProposalsFor } from "@/lib/proposals.util";
 import { CIRCLE_SECTION_LABEL, circleHasPage, circleSections, defaultCircleSection, isCircleMember, isCircleSection, postingCirclesFor, type CircleSection } from "@/lib/circles.util";
 import { useHomeNeedsAttention } from "@/lib/hooks";
@@ -53,9 +54,9 @@ function pageAction(pathname: string, profile: Profile): PageAction | null {
    event or a meeting. New circle starts it wherever it was chosen (the
    city at the root, or the neighborhood whose page it's on); a neighborhood
    adds posting on its bulletin, for a member of a Circle in it, and on your
-   own, inviting your neighbors (its poster) and, once someone else lives
+   own, inviting your neighbors (its poster) and, once enough others live
    there, Hi, neighbor (learning their names). */
-function pageMenu(pathname: string, circles: Circle[], profile: Profile): TopBarMenuItem[] | null {
+function pageMenu(pathname: string, circles: Circle[], members: Member[], profile: Profile): TopBarMenuItem[] | null {
   // the event form still has its own Event/Meeting switch (a circle page's
   // Events tab opens it too); these just start it on one or the other
   if (pathname === "/events") {
@@ -73,7 +74,7 @@ function pageMenu(pathname: string, circles: Circle[], profile: Profile): TopBar
   if (postingCirclesFor(profile.id, circle, circles).length > 0) items.push({ label: "Post on bulletin", href: `/circles/${id}/bulletin/new`, icon: PlusIcon });
   if (circle.id === profile.homeCircleId) {
     items.push({ label: "Invite neighbors", href: `/circles/${id}/poster`, icon: UserPlusIcon });
-    if (circle.members.some((m) => m !== profile.id)) items.push({ label: "Hi, neighbor", href: "/game", icon: PlayIcon, iconClassName: "text-teal" });
+    if (canPlayHiNeighbor(members, circle.id, profile.id)) items.push({ label: "Hi, neighbor", href: "/game", icon: PlayIcon, iconClassName: "text-teal" });
   }
   return items;
 }
@@ -154,7 +155,7 @@ export function TopBar({ onReselect }: { onReselect: () => void }) {
   // goes back without ever leaving the app (see useGoBack).
   const isTabRoot = TABS.some(([href]) => pathname === href);
   const action = pageAction(pathname, profile);
-  const menu = pageMenu(pathname, circles, profile);
+  const menu = pageMenu(pathname, circles, members, profile);
   const tabs = circleTabs(pathname, circles, profile);
   // what a circle's tab counts: its chat's unread messages, its Inbox's unread
   // open messages, and its open proposals
