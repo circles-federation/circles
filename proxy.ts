@@ -18,10 +18,11 @@ import { getSessionCookie } from "better-auth/cookies";
 export function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
   // the welcome page, applying to join, and the beta terms and privacy notes
-  // an applicant agrees to, an event someone has shared (/e/[token]), and a
+  // an applicant agrees to, an event someone has shared (/e/[token]) or opened to the public, a
+  // neighborhood's list of those (/open/[id]), and a
   // circle's public wiki (/wiki/[id]), and the uptime monitor's check — all for
   // people (or a monitor) without a session
-  if (pathname === "/" || pathname === "/api/health" || pathname.startsWith("/e/") || pathname.startsWith("/wiki/") || pathname === "/join" || pathname === "/apply" || pathname === "/terms" || pathname === "/privacy") return NextResponse.next();
+  if (pathname === "/" || pathname === "/api/health" || pathname.startsWith("/e/") || pathname.startsWith("/open/") || pathname.startsWith("/wiki/") || pathname === "/join" || pathname === "/apply" || pathname === "/terms" || pathname === "/privacy") return NextResponse.next();
   if (!getSessionCookie(request)) {
     return NextResponse.redirect(new URL("/", request.url));
   }

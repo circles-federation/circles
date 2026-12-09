@@ -296,6 +296,13 @@ export function circleCanHaveInbox(circle: Pick<Circle, "type" | "parentId" | "p
   return circleHasPage(circle) && (circle.type === "circle" || circle.type === "collective" || circle.type === "cooperative" || (isGroup(circle) && !!circle.public));
 }
 
+// an event shown to a neighborhood or the city may be open to the public, and
+// each has a public page listing those (/open/[id]); a circle, a group or any
+// other kind never does, since the people it's for are its members
+export function circleCanListEvents(circle: Pick<Circle, "type" | "parentId">): boolean {
+  return circle.type === "neighborhood" || circle.parentId === null;
+}
+
 export function circleHasInbox(circle: Pick<Circle, "type" | "parentId" | "inbox" | "public">): boolean {
   return circleCanHaveInbox(circle) && !!circle.inbox;
 }

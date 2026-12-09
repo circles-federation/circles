@@ -47,6 +47,10 @@ export interface EventDraft {
   // last date — only when creating, and not a meeting (yet); see
   // lib/recurrence.util.ts
   repeat?: { frequency: RepeatFrequency; until?: string };
+  // open to the public: listed on the circle's public page and open to guest
+  // RSVPs. Only for an event shown to a neighborhood or the city (the server
+  // checks which), and never a meeting.
+  public?: boolean;
 }
 
 /* When the people going are reminded of an event, its organizer's choice on
@@ -164,7 +168,7 @@ export type SeriesScope = "one" | "upcoming";
 
 // the part of an event its host can edit afterward — not its circle, kind,
 // organizer, rsvps or votes; `roles` is the slot definitions (empty removes them)
-export type EventDetails = Pick<EventDraft, "title" | "date" | "start" | "end" | "location" | "description" | "agenda"> & {
+export type EventDetails = Pick<EventDraft, "title" | "date" | "start" | "end" | "location" | "description" | "agenda" | "public"> & {
   roles: RoleDraft[];
   reminders: ReminderHours[];
 };
@@ -242,6 +246,7 @@ export function validateEventDraft(d: EventDraft, { creating = false, now = new 
     const problem = validateAgenda(d.agenda ?? []);
     if (problem) return problem;
   } else if (d.agenda && d.agenda.length > 0) return "Only a meeting has an agenda.";
+  if (d.public && d.kind === "meeting") return "A meeting is for its circle's members, so it can't be open to the public.";
   if (d.hostCircleId && d.kind === "meeting") return "A meeting is proposed by you, not hosted by a circle.";
   if (d.reminders !== undefined && !normalizeReminders(d.reminders)) return `Pick up to ${MAX_REMINDERS} reminders, each between 1 hour and ${MAX_REMINDER_DAYS} days before.`;
   if (d.repeat) {

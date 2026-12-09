@@ -8,7 +8,7 @@ import { confirmedGuestCount, enqueueGuestCancellations, enqueueGuestUpdates } f
 import { federationHold } from "./federations";
 import { openEventProposal, withdrawEventProposal } from "./proposals";
 import { enqueueCancellationNotifications, enqueueEventNotifications, enqueueProposalApprovalNotifications, enqueueUpdateNotifications, enqueueSlotWarnings, wallClock, withdrawEventNotifications, withdrawReminders, withdrawSlotWarnings } from "./notifications";
-import { circleCanHoldMeetings, circleIsPrivate, hostCanShowTo, isGroup } from "@/lib/circles.util";
+import { circleCanHoldMeetings, circleCanListEvents, circleIsPrivate, hostCanShowTo, isGroup } from "@/lib/circles.util";
 import { eventStartsAt, hasEnded, cleanDeclineMessage, validateDeclineMessage, DEFAULT_REMINDERS, normalizeReminders, remindersWithin, roleKey, validateEventDraft, type EventDetails, type EventDraft, type RoleDraft, type SeriesScope } from "@/lib/events.util";
 import { isPastEvent } from "@/lib/format.util";
 import { readsDeclineMessages } from "@/lib/governance.util";
@@ -72,6 +72,7 @@ function toEvent(row: EventRow, rsvps: number[], votes: number[] | undefined, ev
     ...(row.cancelledAt !== null ? { cancelled: true } : {}),
     ...(row.cancelledAutomatically ? { cancelledAutomatically: true as const } : {}),
     ...(!row.autoCancel ? { noAutoCancel: true as const } : {}),
+    ...(row.isPublic ? { public: true as const } : {}),
     organizerId: row.organizerId,
     date: row.date,
     start: toClockTime(row.start),
@@ -235,6 +236,30 @@ export async function getEvent(id: string, tx: Tx | typeof db = db): Promise<Eve
   return full ?? null;
 }
 
+/* A circle's events that are open to the public and still to come: decided
+   (a proposal isn't one yet), not cancelled, not a meeting, not over, soonest
+   first. Whoever asks, so only for the public page (lib/db/public-events.ts),
+   which decides what of them a stranger sees. */
+export async function getOpenEvents(circleId: string, now: Date = new Date()): Promise<Event[]> {
+  const rows = await db
+    .select()
+    .from(events)
+    .where(
+      and(
+        eq(events.circleId, circleId),
+        eq(events.isPublic, true),
+        isNotNull(events.approvedAt),
+        isNull(events.cancelledAt),
+        or(isNull(events.kind), sql`${events.kind} <> 'meeting'`),
+        // the day before too: one running past midnight is still on
+        gte(events.date, addDays(localDay(now), -1))
+      )
+    )
+    .orderBy(asc(events.date), asc(events.start))
+    .limit(200);
+  return (await attachRelations(rows)).filter((e) => !hasEnded(e, now));
+}
+
 async function loadFull(id: string, viewerId?: number): Promise<Event> {
   const [row] = await db.select().from(events).where(eq(events.id, id));
   const [full] = row ? await attachRelations([row], viewerId) : [];
@@ -307,11 +332,11 @@ function assertNotOver(row: EventRow) {
   if (hasEnded(row)) throw new EventError("This event is over.");
 }
 
-async function assertCanPost(v: Viewer, circleId: string): Promise<{ isRoot: boolean; canHoldMeetings: boolean }> {
+async function assertCanPost(v: Viewer, circleId: string): Promise<{ isRoot: boolean; canHoldMeetings: boolean; canList: boolean }> {
   const [circle] = await db.select({ parentId: circles.parentId, type: circles.type, features: circles.features }).from(circles).where(eq(circles.id, circleId));
   if (!circle) throw new EventError("That circle doesn't exist.");
   if (!v.audience.includes(circleId)) throw new EventError("You can only post to circles you belong to.");
-  return { isRoot: circle.parentId === null, canHoldMeetings: circleCanHoldMeetings(circle) };
+  return { isRoot: circle.parentId === null, canHoldMeetings: circleCanHoldMeetings(circle), canList: circleCanListEvents(circle) };
 }
 
 // a circle can host only if it has members of its own to decide (not the city,
@@ -407,6 +432,7 @@ async function writeEvent(tx: Tx, event: Event, options: { notifyMembers?: boole
     // created this close, its people have only just heard of it
     remindedHours: remindersWithin(event, event.reminders ?? DEFAULT_REMINDERS),
     autoCancel: !startsWithinTheHour(event),
+    isPublic: !!event.public,
     seriesId: event.repeat?.seriesId ?? null,
   });
   if (event.rsvps.length > 0) {
@@ -438,7 +464,8 @@ export async function createEvent(memberId: number, draft: EventDraft): Promise<
   const problem = validateEventDraft(draft, { creating: true });
   if (problem) throw new EventError(problem);
   const viewer = await viewerCircles(memberId);
-  const { isRoot, canHoldMeetings } = await assertCanPost(viewer, draft.circleId);
+  const { isRoot, canHoldMeetings, canList } = await assertCanPost(viewer, draft.circleId);
+  if (draft.public && !canList) throw new EventError("Only an event shown to a neighborhood or the city can be open to the public.");
   const host = draft.hostCircleId ? await assertCanHost(viewer, draft.hostCircleId, draft.circleId) : null;
   if (draft.kind === "meeting" && isRoot) throw new EventError("A meeting needs a circle with its own members — pick a neighborhood or one of your circles.");
   if (draft.kind === "meeting" && !canHoldMeetings) throw new EventError("This circle hasn't turned on meetings — post an ordinary event to it instead.");
@@ -465,6 +492,7 @@ export async function createEvent(memberId: number, draft: EventDraft): Promise<
     description: draft.kind === "meeting" ? "" : draft.description.trim(),
     roles: draft.roles ?? [],
     reminders: normalizeReminders(draft.reminders ?? DEFAULT_REMINDERS) ?? DEFAULT_REMINDERS,
+    isPublic: !!draft.public,
   };
   // a consent proposal always starts open, even in a circle of one, which
   // openEventProposal then passes at once
@@ -563,7 +591,7 @@ async function roleHeldIn(memberId: number, circleId: string): Promise<string | 
 
 // what an event's fixed facts are made from — a draft being created, or a
 // series' saved template for its later dates
-type Template = Pick<SeriesRow, "title" | "kind" | "circleId" | "hostCircleId" | "organizerId" | "approvedByRole" | "start" | "end" | "location" | "description" | "roles" | "reminders">;
+type Template = Pick<SeriesRow, "title" | "kind" | "circleId" | "hostCircleId" | "organizerId" | "approvedByRole" | "start" | "end" | "location" | "description" | "roles" | "reminders" | "isPublic">;
 
 /* A date's starting state. The organizer attends their own event — except a
    slotted one, where people sign up for slots instead, and a circle-hosted
@@ -592,6 +620,7 @@ function newDate(t: Template, date: string, { opening, proposed }: { opening: bo
     location: t.location,
     description: t.description,
     reminders: t.reminders,
+    ...(t.isPublic ? { public: true as const } : {}),
     rsvps: attends ? [t.organizerId] : [],
     // approved by its role holder, there's no vote to open with
     ...(isMeeting || (hosted && opening) ? { votes: t.approvedByRole !== null ? [] : [t.organizerId] } : {}),
@@ -663,7 +692,16 @@ export async function updateEventDetails(memberId: number, id: string, details: 
   const problem = validateEventDraft({ ...details, kind, circleId: row.circleId, ...(row.hostCircleId ? { hostCircleId: row.hostCircleId } : {}) });
   if (problem) throw new EventError(problem);
   const seriesId = row.seriesId;
+  // a circle-hosted event was consented to as it was proposed, so it may be
+  // taken off the public page but not put on it afterwards
+  const isPublic = details.public ?? row.isPublic;
+  if (isPublic && !row.isPublic) {
+    if (row.hostCircleId !== null) throw new EventError("A circle's members consented to this event as it was proposed, so it can't be opened to the public now.");
+    const [circle] = await db.select({ type: circles.type, parentId: circles.parentId }).from(circles).where(eq(circles.id, row.circleId));
+    if (!circle || !circleCanListEvents(circle)) throw new EventError("Only an event shown to a neighborhood or the city can be open to the public.");
+  }
   const fields = {
+    isPublic,
     title: details.title.trim(),
     start: details.start,
     end: details.end,

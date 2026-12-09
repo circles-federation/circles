@@ -220,6 +220,9 @@ export interface Event {
   // created or moved to start within the hour, so a short slot doesn't
   // cancel it (its host is still warned)
   noAutoCancel?: true;
+  // open to the public: listed on its circle's public events page, and anyone
+  // may RSVP as a guest (see lib/db/public-events.ts)
+  public?: true;
   organizerId: number;
   date: string;
   start: string;
@@ -594,8 +597,35 @@ export interface SharedEvent {
   circleName: string | null;
   hostCircleName: string | null;
   hostName: string;
-  sharedBy: string;
+  // who invited them, or null for an event that's open to the public, which
+  // anyone may open from its circle's public page
+  sharedBy: string | null;
+  // the circle whose public events page lists it, if it's open to the public
+  openCircleId: string | null;
   going: string[];
+}
+
+// one of a circle's public events, as its public page lists it: first names
+// and counts only, nothing that leads to a member
+export interface PublicEventSummary {
+  // also its address, /e/<id>
+  id: string;
+  title: string;
+  date: string;
+  start: string;
+  end: string;
+  location: string;
+  hostName: string;
+  hostCircleName: string | null;
+  going: number;
+}
+
+export interface PublicEventList {
+  circleId: string;
+  circleName: string;
+  // the neighborhood or the city
+  isCity: boolean;
+  events: PublicEventSummary[];
 }
 
 // one of the signed-in member's passkeys, as Settings lists them

@@ -202,7 +202,7 @@ export function describeChanges(circle: Circle, changes: ProposalChanges, circle
 // the first line, its title — also how an event proposal is told apart, since
 // no change to a circle has a line called that
 const EVENT_LINE = "Title";
-export function describeEventProposal(e: Pick<Event, "title" | "kind" | "date" | "start" | "end" | "location" | "description" | "repeat" | "agenda">, slots: string[]): ProposalLine[] {
+export function describeEventProposal(e: Pick<Event, "title" | "kind" | "date" | "start" | "end" | "location" | "description" | "repeat" | "agenda" | "public">, slots: string[]): ProposalLine[] {
   // a meeting has its agenda where an event has its details
   const agenda = (e.agenda ?? []).map((a, i) => `${i + 1}. ${AGENDA_CATEGORY[a.category].label}: ${a.title}`).join("\n");
   return [
@@ -211,6 +211,7 @@ export function describeEventProposal(e: Pick<Event, "title" | "kind" | "date" |
     { label: "When", before: "", after: fmtEventWhen(e) },
     ...(e.repeat ? [{ label: "Repeats", before: "", after: repeatSummary(e.repeat) }] : []),
     { label: "Where", before: "", after: e.location },
+    ...(e.public ? [{ label: "Open to the public", before: "", after: "Listed publicly, and anyone can RSVP as a guest" }] : []),
     ...(slots.length > 0 ? [{ label: "Roles", before: "", after: slots.join(", ") }] : []),
     ...(agenda ? [{ label: "Agenda", before: "", after: agenda }] : []),
     ...(e.description.trim() ? [{ label: "Details", before: "", after: e.description.trim() }] : []),

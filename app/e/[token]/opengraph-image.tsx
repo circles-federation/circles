@@ -39,7 +39,7 @@ export default async function Image({ params }: { params: Promise<{ token: strin
         <div style={{ display: "flex", fontSize: 34, fontWeight: 800, letterSpacing: -1 }}>Circles</div>
         {event ? (
           <div style={{ display: "flex", flexDirection: "column", flex: 1, justifyContent: "center" }}>
-            <div style={{ display: "flex", fontSize: 32, color: SOFT }}>{event.sharedBy} invited you to</div>
+            <div style={{ display: "flex", fontSize: 32, color: SOFT }}>{event.sharedBy ? `${event.sharedBy} invited you to` : "Open to the public"}</div>
             <div style={{ display: "block", marginTop: 12, fontSize: titleSize, fontWeight: 800, lineHeight: 1.04, letterSpacing: -3, lineClamp: 3 }}>{title}</div>
             <div style={{ display: "flex", marginTop: 28, fontSize: 38, fontWeight: 700 }}>{fmtEventWhen(event)}</div>
             <div style={{ display: "block", marginTop: 8, fontSize: 34, color: SOFT, lineClamp: 1 }}>{meetingLink(event.location) ? "Online" : event.location}</div>

@@ -2,12 +2,11 @@ import { createHash, randomInt, randomUUID, timingSafeEqual } from "node:crypto"
 import { and, count, eq, gt, inArray, isNotNull, isNull, lt, max, sql } from "drizzle-orm";
 import { db, type Tx } from "./client";
 import { UserFacingError } from "./errors";
-import { getEvent } from "./events";
+import { eventForKey } from "./event-keys";
 import { enqueueGuestConfirmation } from "./guest-notifications";
 import { getMemberByEmail } from "./members";
 import { eventGuestRsvps, eventShareLinks, events, guestCodeRequests, guestNotifications } from "./schema";
 import { cleanDeclineMessage, hasEnded, validateDeclineMessage } from "@/lib/events.util";
-import { awaitingConsent, isMeeting } from "@/lib/governance.util";
 import { validateGuest, type GuestCodeProblem } from "@/lib/guest-rsvp.util";
 
 /* Someone without an account RSVPs to an event from its share link
@@ -38,13 +37,13 @@ const newCode = () => String(randomInt(0, 1_000_000)).padStart(6, "0");
 // the event a link opens, if it is still one a guest can say they're going to:
 // decided, not cancelled or over, and with plain RSVPs (a role is taken by a member)
 async function openEventFor(token: string) {
-  const [link] = await db.select().from(eventShareLinks).where(and(eq(eventShareLinks.token, token), isNull(eventShareLinks.revokedAt)));
-  const event = link ? await getEvent(link.eventId) : null;
-  if (!link || !event || isMeeting(event) || awaitingConsent(event)) throw new GuestRsvpError("That link doesn't lead to an event any more.");
+  const opened = await eventForKey(token);
+  if (!opened) throw new GuestRsvpError("That link doesn't lead to an event any more.");
+  const { event, sharerId } = opened;
   if (event.cancelled) throw new GuestRsvpError("This event has been cancelled.");
   if (hasEnded(event)) throw new GuestRsvpError("This event is over.");
   if ((event.roles ?? []).length > 0) throw new GuestRsvpError("This event has roles to sign up for, which needs a Circles account.");
-  return { event, invitedBy: link.memberId };
+  return { event, invitedBy: sharerId };
 }
 
 function cooldownError(lastSent: Date | null): string | null {
@@ -270,12 +269,13 @@ export async function takeCodeAllowance(ipHash: string, perHour = CODES_PER_IP_P
 // what the stop-emails page names: the event, and whether they've already stopped
 export async function getGuestForStopPage(id: string): Promise<{ title: string; token: string | null; stopped: boolean } | null> {
   const [row] = await db
-    .select({ title: events.title, emailsOffAt: eventGuestRsvps.emailsOffAt, token: eventShareLinks.token })
+    .select({ title: events.title, emailsOffAt: eventGuestRsvps.emailsOffAt, token: eventShareLinks.token, eventId: events.id, isPublic: events.isPublic })
     .from(eventGuestRsvps)
     .innerJoin(events, eq(events.id, eventGuestRsvps.eventId))
     .leftJoin(eventShareLinks, and(eq(eventShareLinks.eventId, events.id), eq(eventShareLinks.memberId, eventGuestRsvps.invitedBy), isNull(eventShareLinks.revokedAt)))
     .where(and(eq(eventGuestRsvps.id, id), isNotNull(eventGuestRsvps.confirmedAt)));
-  return row ? { title: row.title, token: row.token, stopped: row.emailsOffAt !== null } : null;
+  // an open event's own address is the way back to it
+  return row ? { title: row.title, token: row.token ?? (row.isPublic ? row.eventId : null), stopped: row.emailsOffAt !== null } : null;
 }
 
 // an email's link: no more emails about this event, and none still waiting

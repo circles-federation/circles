@@ -20,7 +20,9 @@ const appUrl = (process.env.BETTER_AUTH_URL ?? "http://localhost:3000").replace(
    is pasted into a message), so the person it's sent to knows what to expect
    before opening it: the event, when, where, and who invited them. The preview
    image is opengraph-image.tsx. The link is the secret, so the page stays out
-   of search results, and doesn't pass itself on to sites it links to. */
+   of search results, and doesn't pass itself on to sites it links to. An event
+   open to the public is reached the same way, by its own id, and stays out of
+   search results too. */
 export async function generateMetadata({ params }: { params: Promise<{ token: string }> }): Promise<Metadata> {
   const { token } = await params;
   const event = await loadEvent(token);
@@ -32,7 +34,7 @@ export async function generateMetadata({ params }: { params: Promise<{ token: st
     ? "This event has been cancelled."
     : event.ended
       ? "This event has ended."
-      : `${event.sharedBy} invited you · ${fmtEventWhen(event)} · ${place}`;
+      : `${event.sharedBy ? `${event.sharedBy} invited you` : "Open to the public"} · ${fmtEventWhen(event)} · ${place}`;
   return {
     ...base,
     title,
