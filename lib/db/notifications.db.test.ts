@@ -175,6 +175,16 @@ describe("reminders", () => {
     expect(await queueOf(e.id)).not.toContain("reminder_72h:1:email");
   });
 
+  it("doesn't send ones whose time came while consent was waited on", async () => {
+    const { events, proposalId } = await createEvent(1, draft({ circleId: "the903", hostCircleId: "council", reminders: [96, 72, 24] }));
+    vi.setSystemTime(at("2026-11-08T11:00"));
+    await respondToProposal(2, proposalId!, "like");
+    expect(await enqueueReminders(at("2026-11-08T11:01"))).toBe(0);
+    // the ones still to come are unaffected
+    expect(await enqueueReminders(at("2026-11-09T19:00"))).toBeGreaterThan(0);
+    expect(await queueOf(events[0]!.id)).toContain("reminder:1:email");
+  });
+
   it("skips a cancelled event and one still waiting on consent", async () => {
     const cancelled = await make(1);
     await setRsvp(2, cancelled.id, true);

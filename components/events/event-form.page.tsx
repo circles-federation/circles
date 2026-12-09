@@ -164,15 +164,20 @@ export function EventFormPage(props: EventFormPageProps) {
   const [slots, setSlots] = useState<SlotDraft[]>(initialValues.slots);
   // a meeting's agenda, which it has instead of a description
   const [agenda, setAgenda] = useState<AgendaDraft[]>(initialValues.agenda);
+  // "" doesn't repeat; the last date is optional. Chosen only when creating.
+  const [repeat, setRepeat] = useState<RepeatFrequency | "">("");
+  const [until, setUntil] = useState("");
   // when the people going are reminded of it
   const [reminders, setReminders] = useState<ReminderDraft[]>(initialValues.reminders);
   // a new event's reminders follow its date and time (defaultReminders) until
   // they're changed by hand; an edited event's are its own from the start
   const [remindersSet, setRemindersSet] = useState(mode === "edit");
   const now = useClock();
-  const chosen = remindersSet ? reminders : (now === null ? DEFAULT_REMINDERS : defaultReminders({ date, start }, new Date(now))).map(reminderDraft);
-  // those that can still come before it starts (all of them until the clock is read)
-  const upcoming = toHours(chosen).filter((h) => now === null || reminderStillToCome({ date, start }, h, new Date(now)));
+  const chosen = remindersSet ? reminders : (now === null || repeat ? DEFAULT_REMINDERS : defaultReminders({ date, start }, new Date(now))).map(reminderDraft);
+  // what's saved: a new one-off drops those that can't come before it starts. A
+  // series keeps them all for its later dates, and an edited event keeps its
+  // own, the server counting any already past as done.
+  const kept = toHours(chosen).filter((h) => mode === "edit" || repeat || now === null || reminderStillToCome({ date, start }, h, new Date(now)));
   // the form, or a part of it (slots, a meeting's agenda, the reminders) on a
   // view of its own: too much to fit among the other fields on a phone
   const [view, setView] = useState<"form" | "slots" | "agenda" | "reminders" | "review">("form");
@@ -199,9 +204,6 @@ export function EventFormPage(props: EventFormPageProps) {
   const [confirmingViewDiscard, setConfirmingViewDiscard] = useState(false);
   // which dates cancelling applies to, while its confirmation is open
   const [confirmingCancel, setConfirmingCancel] = useState<SeriesScope | null>(null);
-  // "" doesn't repeat; the last date is optional. Chosen only when creating.
-  const [repeat, setRepeat] = useState<RepeatFrequency | "">("");
-  const [until, setUntil] = useState("");
   // editing a date of a live series: that date alone, or every date from it on.
   // A circle-hosted series still waiting on its consent has just its first date, so
   // there's nothing to choose — an edit to it is to the series.
@@ -388,9 +390,7 @@ export function EventFormPage(props: EventFormPageProps) {
           }
         : {}),
       roles,
-      // a new event's that can't come any more are left off; an edited one's
-      // are kept, since the server counts any already past as done
-      reminders: mode === "create" ? upcoming : toHours(chosen),
+      reminders: kept,
     };
     return {
       details,
@@ -464,8 +464,8 @@ export function EventFormPage(props: EventFormPageProps) {
           onAction: closeView,
           // nothing to keep until something's changed (Back leaves), the agenda
           // not until every topic in it has a title, nor reminders until every
-          // row has a number in range
-          disabled: !viewDirty || (view === "agenda" && !agendaComplete) || (view === "reminders" && toHours(chosen).length < chosen.length),
+          // row has a number in range, each a different time
+          disabled: !viewDirty || (view === "agenda" && !agendaComplete) || (view === "reminders" && new Set(toHours(chosen)).size < chosen.length),
           variant: "primary",
         }
       : mode === "create"
@@ -541,7 +541,7 @@ export function EventFormPage(props: EventFormPageProps) {
           description={gov ? "" : details.description === "No description yet." ? "" : details.description}
           agenda={details.agenda ?? []}
           roles={roleNames}
-          reminders={remindersSummary(upcoming)}
+          reminders={remindersSummary(kept)}
           shownTo={circle ? circle.name : null}
           host={hostCircle ?? profile}
           hostedByLabel={gov ? (approverRole ? "Scheduled by" : "Proposed by") : "Hosted by"}
@@ -582,6 +582,9 @@ export function EventFormPage(props: EventFormPageProps) {
           date={date}
           start={start}
           now={now}
+          repeats={!!repeat}
+          // an edited event's own may have been sent already, unless it's moved
+          saved={event && date === event.date && start === event.start ? (event.reminders ?? DEFAULT_REMINDERS) : []}
         />
         {viewDiscardModal}
       </PageContainer>

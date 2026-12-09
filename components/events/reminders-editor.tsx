@@ -4,11 +4,29 @@ import { PlusIcon, XMarkIcon } from "@heroicons/react/24/outline";
 import { useState } from "react";
 import { Button, Input, Select } from "@/components/shared";
 import { MAX_REMINDERS, MAX_REMINDER_DAYS, MAX_REMINDER_HOURS, reminderHours, reminderStillToCome, type ReminderDraft, type ReminderUnit } from "@/lib/events.util";
+import type { ReminderHours } from "@/lib/types";
 
 /* The event form's reminders, on a view of their own: up to MAX_REMINDERS
    rows of a number and hours or days before. A row says so when its number
-   is out of range, or when its time has already passed. */
-export function RemindersEditor({ reminders, onChange, date, start, now }: { reminders: ReminderDraft[]; onChange: (reminders: ReminderDraft[]) => void; date: string; start: string; now: number | null }) {
+   is out of range, repeats an earlier one, or its time has already passed
+   (except for one `saved` on the event, which may well have been sent). */
+export function RemindersEditor({
+  reminders,
+  onChange,
+  date,
+  start,
+  now,
+  repeats,
+  saved,
+}: {
+  reminders: ReminderDraft[];
+  onChange: (reminders: ReminderDraft[]) => void;
+  date: string;
+  start: string;
+  now: number | null;
+  repeats: boolean;
+  saved: ReminderHours[];
+}) {
   const [focusIndex, setFocusIndex] = useState<number | null>(null);
   const set = (i: number, patch: Partial<ReminderDraft>) => onChange(reminders.map((x, j) => (j === i ? { ...x, ...patch } : x)));
 
@@ -20,9 +38,13 @@ export function RemindersEditor({ reminders, onChange, date, start, now }: { rem
           const problem =
             hours === null
               ? r.amount && `Enter 1 to ${r.unit === "days" ? MAX_REMINDER_DAYS : MAX_REMINDER_HOURS}.`
-              : now !== null && !reminderStillToCome({ date, start }, hours, new Date(now))
-                ? "Too late for this one to be sent."
-                : "";
+              : reminders.findIndex((x) => reminderHours(x) === hours) < i
+                ? "Already added."
+                : now !== null && !saved.includes(hours) && !reminderStillToCome({ date, start }, hours, new Date(now))
+                  ? repeats
+                    ? "Too late for the first date."
+                    : "Too late for this one to be sent."
+                  : "";
           return (
             <li key={i} className="border-b border-faint py-4">
               <div className="flex items-center gap-2">
