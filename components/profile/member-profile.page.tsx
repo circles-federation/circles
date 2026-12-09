@@ -43,16 +43,7 @@ export function MemberProfilePage({ member: m, onOpenCircle }: MemberProfilePage
           )}
         </div>
         <div className="mt-4 flex items-center gap-5 min-[960px]:items-end min-[960px]:gap-8">
-          {/* the decade is a tilted sticker laid over the photo's corner */}
-          <div className="relative shrink-0">
-            <Avatar member={m} sizeClassName="size-24 min-[960px]:size-44" showPending />
-            {m.birthDecade !== undefined && (
-              <span className="absolute -bottom-3 -left-3 -rotate-6 border border-ink bg-action px-3 pt-1 pb-0.5 text-center text-on-action shadow-float">
-                <span className="block font-sans text-label leading-none font-bold tracking-caps uppercase">Born in the</span>
-                <span className="block font-sans text-xl leading-tight font-extrabold tracking-[-0.03em]">{birthDecadeLabel(m.birthDecade)}</span>
-              </span>
-            )}
-          </div>
+          <Avatar member={m} sizeClassName="size-24 min-[960px]:size-44" showPending />
           <div className="min-w-0">
             <h1 className="font-sans text-title leading-[0.92] font-extrabold tracking-display min-[960px]:text-[64px] min-[960px]:leading-[1.02]">{m.name}</h1>
             {/* as a member card shows it, under the name in sentence case (it's
@@ -64,11 +55,22 @@ export function MemberProfilePage({ member: m, onOpenCircle }: MemberProfilePage
         {m.bio && <p className="mt-5 font-serif text-xl text-body italic">{m.bio}</p>}
       </div>
 
-      {/* two columns from 960px: languages, skills and interests on the left,
+      {/* two columns from 960px: the decade, languages, skills and interests on the left,
           how to get in touch and the circles they're in on the right; on a
           phone one run (`order` over `contents` columns), apart by space */}
       <div className="mt-8 flex flex-col gap-10 min-[960px]:grid min-[960px]:grid-cols-2 min-[960px]:items-start min-[960px]:gap-x-12">
         <div className="contents min-[960px]:flex min-[960px]:flex-col min-[960px]:gap-10">
+        {/* the playful one: the decade as a big, tilted sticker */}
+        {m.birthDecade !== undefined && (
+          <section className="order-1">
+            <EyebrowGroup label="Born in the">
+              <span className="inline-block -rotate-3 bg-ink px-4 pt-2 pb-1.5 font-sans text-title leading-none font-extrabold tracking-display text-paper">
+                {birthDecadeLabel(m.birthDecade)}
+              </span>
+            </EyebrowGroup>
+          </section>
+        )}
+
         {m.languages && m.languages.length > 0 && (
           <section className="order-1">
             <EyebrowGroup label="Languages">
