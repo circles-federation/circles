@@ -27,7 +27,7 @@ import { groupBy } from "./util";
 import type { AnnouncementEmailData, DigestEventData, DigestPostData, DigestProposalData, EventNotificationData, ProposalEmailData } from "@/lib/email/templates.util";
 import { RESOURCE_KIND_LABEL } from "@/lib/resources.util";
 import { proposalTitle } from "@/lib/proposals.util";
-import { REMINDER_KINDS, REMINDERS, isReminder } from "@/lib/events.util";
+import { MAX_REMINDER_HOURS, isReminder, reminderKind, remindersWithin } from "@/lib/events.util";
 import { isPastEvent } from "@/lib/format.util";
 import { majority } from "@/lib/governance.util";
 import { localDay } from "@/lib/recurrence.util";
@@ -206,57 +206,59 @@ async function going(tx: Tx, eventId: string): Promise<number[]> {
   return [...new Set([...rsvpRows, ...slotRows].map((r) => r.id))];
 }
 
-/* Queue the reminders now due: for each of REMINDERS, everyone going to an
-   event that starts within that many hours and whose organizer chose it (its
-   `reminders`, on the event form), on its own, never a digest line, the event
-   stamped with it so it's queued once. Run by the poller (lib/notify.ts), since an
-   event comes into range just by time passing. Who's going is read at that
-   moment, so someone who signs up later is reminded only at the times still
-   to come. A cancelled event, and one its circle hasn't consented to, are
-   passed over. Each event is locked while it's done, so two servers can't
-   both queue it. Returns how many reminders were queued. */
+/* Queue the reminders now due: for each of an event's `reminders` (its
+   organizer's choice, on the event form) that it has come within, everyone
+   going, on its own, never a digest line, the event stamped with it so it's
+   queued once. Run by the poller (lib/notify.ts), since an event comes into
+   range just by time passing. Who's going is read at that moment, so someone
+   who signs up later is reminded only at the times still to come. A cancelled
+   event, and one its circle hasn't consented to, are passed over. Each event
+   is locked while it's done, so two servers can't both queue it. Returns how
+   many reminders were queued. */
 export async function enqueueReminders(now: Date = new Date()): Promise<number> {
+  const furthest = new Date(now.getTime() + MAX_REMINDER_HOURS * 60 * 60 * 1000);
+  const startsAt = sql`(${events.date} + ${events.start})`;
+  const due = await db
+    .select({ id: events.id })
+    .from(events)
+    .where(
+      and(
+        isNull(events.cancelledAt),
+        // a meeting or circle-hosted event its circle hasn't consented to yet isn't reminded
+        isNotNull(events.approvedAt),
+        // the dates it can fall on, so the date index narrows this before the
+        // start time (which no index covers) is compared
+        gte(events.date, localDay(now)),
+        lte(events.date, localDay(furthest)),
+        sql`${startsAt} > ${wallClock(now)}::timestamp`,
+        sql`exists (select 1 from unnest(${events.reminders}) as r(hours) where r.hours <> all(${events.remindedHours}) and ${startsAt} <= ${wallClock(now)}::timestamp + make_interval(hours => r.hours))`
+      )
+    );
   let queued = 0;
-  for (const { hours, kind } of REMINDERS) {
-    const later = new Date(now.getTime() + hours * 60 * 60 * 1000);
-    const startsAt = sql`(${events.date} + ${events.start})`;
-    const due = await db
-      .select({ id: events.id })
-      .from(events)
-      .where(
-        and(
-          sql`${hours} = any(${events.reminders})`,
-          sql`not (${hours} = any(${events.remindedHours}))`,
-          isNull(events.cancelledAt),
-          // a meeting or circle-hosted event its circle hasn't consented to yet isn't reminded
-          isNotNull(events.approvedAt),
-          // the dates it can fall on, so the date index narrows this to a day
-          // or two before the start time (which no index covers) is compared
-          gte(events.date, localDay(now)),
-          lte(events.date, localDay(later)),
-          sql`${startsAt} > ${wallClock(now)}::timestamp`,
-          sql`${startsAt} <= ${wallClock(later)}::timestamp`
-        )
-      );
-    for (const { id } of due) {
-      queued += await db.transaction(async (tx) => {
-        const [row] = await tx.select({ remindedHours: events.remindedHours }).from(events).where(eq(events.id, id)).for("update", { skipLocked: true });
-        if (!row || row.remindedHours.includes(hours)) return 0;
-        await tx.update(events).set({ remindedHours: [...row.remindedHours, hours] }).where(eq(events.id, id));
-        const goingIds = await going(tx, id);
-        const recipients = goingIds.length > 0 ? await channelsFor(tx, inArray(members.id, goingIds)) : [];
-        if (recipients.length === 0) return 0;
-        await tx
-          .insert(eventNotifications)
-          .values(recipients.map((r) => ({ eventId: id, ...r, kind, digest: false })))
-          // one sent before the event was moved is due again
-          .onConflictDoUpdate({
-            target: [eventNotifications.eventId, eventNotifications.memberId, eventNotifications.kind, eventNotifications.channel],
-            set: { createdAt: sql`now()`, sentAt: null, attempts: 0, lastAttemptAt: null, lastError: null },
-          });
-        return membersIn(recipients);
-      });
-    }
+  for (const { id } of due) {
+    queued += await db.transaction(async (tx) => {
+      const [row] = await tx
+        .select({ date: events.date, start: events.start, reminders: events.reminders, remindedHours: events.remindedHours })
+        .from(events)
+        .where(eq(events.id, id))
+        .for("update", { skipLocked: true });
+      if (!row) return 0;
+      const hours = remindersWithin(row, row.reminders, now).filter((h) => !row.remindedHours.includes(h));
+      if (hours.length === 0) return 0;
+      await tx.update(events).set({ remindedHours: [...row.remindedHours, ...hours] }).where(eq(events.id, id));
+      const goingIds = await going(tx, id);
+      const recipients = goingIds.length > 0 ? await channelsFor(tx, inArray(members.id, goingIds)) : [];
+      if (recipients.length === 0) return 0;
+      await tx
+        .insert(eventNotifications)
+        .values(hours.flatMap((h) => recipients.map((r) => ({ eventId: id, ...r, kind: reminderKind(h), digest: false }))))
+        // one sent before the event was moved is due again
+        .onConflictDoUpdate({
+          target: [eventNotifications.eventId, eventNotifications.memberId, eventNotifications.kind, eventNotifications.channel],
+          set: { createdAt: sql`now()`, sentAt: null, attempts: 0, lastAttemptAt: null, lastError: null },
+        });
+      return hours.length * membersIn(recipients);
+    });
   }
   return queued;
 }
@@ -292,7 +294,7 @@ export async function withdrawSlotWarnings(tx: Tx, eventId: string): Promise<voi
 export async function withdrawReminders(tx: Tx, eventId: string): Promise<void> {
   await tx
     .delete(eventNotifications)
-    .where(and(eq(eventNotifications.eventId, eventId), inArray(eventNotifications.kind, REMINDER_KINDS), isNull(eventNotifications.sentAt)));
+    .where(and(eq(eventNotifications.eventId, eventId), sql`${eventNotifications.kind} ~ '^reminder(_[0-9]+h)?$'`, isNull(eventNotifications.sentAt)));
 }
 
 // one queue row: what it's about, who it's for, and which way it goes

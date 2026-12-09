@@ -166,6 +166,15 @@ describe("reminders", () => {
     expect(await queueOf(e.id)).toEqual(["new:2:email", "new:3:email", "reminder_1h:1:email"]);
   });
 
+  it("sends a custom one days ahead, and drops it unsent if the event moves", async () => {
+    const e = await make(1, { date: "2026-11-12", reminders: [72] });
+    expect(await enqueueReminders(at("2026-11-09T17:00"))).toBe(0);
+    expect(await enqueueReminders(at("2026-11-09T19:00"))).toBe(1);
+    expect(await queueOf(e.id)).toContain("reminder_72h:1:email");
+    await updateEventDetails(1, e.id, details({ date: "2026-11-20", reminders: [72] }));
+    expect(await queueOf(e.id)).not.toContain("reminder_72h:1:email");
+  });
+
   it("skips a cancelled event and one still waiting on consent", async () => {
     const cancelled = await make(1);
     await setRsvp(2, cancelled.id, true);
