@@ -8,6 +8,7 @@ import {
   circleResources,
   circles,
   eventAgendaItems,
+  eventGuestRsvps,
   eventNotifications,
   eventRsvps,
   eventSeries,
@@ -402,6 +403,17 @@ export async function claimEventNotifications(limit: number, channel: Notificati
         openSlots: slots.filter((s) => s.holders.length < s.min).map((s) => ({ label: s.label, min: s.min, filled: s.holders.length })),
       };
     };
+    // and who else is going, read now rather than when it was queued
+    const turnoutIds = [...new Set(rows.filter((r) => isReminder(r.notice)).map((r) => r.eventId))];
+    const turnout = new Map<string, { memberIds: number[]; guests: number }>();
+    for (const id of turnoutIds) {
+      const guests = await tx.$count(eventGuestRsvps, and(eq(eventGuestRsvps.eventId, id), isNotNull(eventGuestRsvps.confirmedAt), eq(eventGuestRsvps.declined, false)));
+      turnout.set(id, { memberIds: await going(tx, id), guests });
+    }
+    const othersGoing = (eventId: string, memberId: number) => {
+      const t = turnout.get(eventId);
+      return t ? t.memberIds.filter((id) => id !== memberId).length + t.guests : 0;
+    };
     return rows.map(({ approvedAt, approvedByRole, hostSize, circleSize, hostCircleName, frequency, startsOn, until, change, ...r }) => ({
               ...r,
               ...(change ? { change } : {}),
@@ -413,6 +425,7 @@ export async function claimEventNotifications(limit: number, channel: Notificati
               ...toRepeat({ frequency, startsOn, until }),
               ...(r.kind === "meeting" ? { agenda: agendaByEvent.get(r.eventId) ?? [] } : {}),
               ...(withSlots(r) ? reminderSlots(r.eventId, r.memberId) : {}),
+              ...(isReminder(r.notice) ? { othersGoing: othersGoing(r.eventId, r.memberId) } : {}),
               // read now, not when queued: it may have been approved since
               proposed: !!hostCircleName && approvedAt === null,
               // a proposal is voted on by its host circle, a meeting by its own
