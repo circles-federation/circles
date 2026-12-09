@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowRightIcon, BellAlertIcon, CheckIcon, ClipboardDocumentListIcon, ExclamationTriangleIcon, HandRaisedIcon } from "@heroicons/react/24/outline";
 import clsx from "clsx";
 import { AgendaEditor, BLANK_AGENDA_ITEM, type AgendaDraft } from "./agenda-editor";
@@ -176,6 +176,20 @@ export function EventFormPage(props: EventFormPageProps) {
   // the form, or a part of it (slots, a meeting's agenda, the reminders) on a
   // view of its own: too much to fit among the other fields on a phone
   const [view, setView] = useState<"form" | "slots" | "agenda" | "reminders" | "review">("form");
+  // where the form was scrolled when one of its views opened, to put it back
+  // there on return: the window in a browser tab, <main> in the installed app
+  const formScroll = useRef<{ window: number; main: number } | null>(null);
+  function showView(next: "slots" | "agenda" | "reminders" | "review") {
+    formScroll.current = { window: window.scrollY, main: document.querySelector("main")?.scrollTop ?? 0 };
+    setView(next);
+  }
+  // a view opens at its top; a layout effect, so neither is painted elsewhere first
+  useLayoutEffect(() => {
+    const saved = formScroll.current;
+    if (!saved) return;
+    window.scrollTo(0, view === "form" ? saved.window : 0);
+    document.querySelector("main")?.scrollTo({ top: view === "form" ? saved.main : 0 });
+  }, [view]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [confirmingDiscard, setConfirmingDiscard] = useState(false);
@@ -310,7 +324,7 @@ export function EventFormPage(props: EventFormPageProps) {
     setViewStart({ slots, agenda, reminders: chosen, remindersSet });
     // a blank one to type into, if there's none yet
     if (next === "slots" && slots.length === 0) setSlots([{ ...BLANK_SLOT }]);
-    setView(next);
+    showView(next);
   }
   function closeView() {
     // slots nobody named are just dropped
@@ -455,16 +469,13 @@ export function EventFormPage(props: EventFormPageProps) {
           variant: "primary",
         }
       : mode === "create"
-        ? { label: "Review", icon: ArrowRightIcon, onAction: () => { setError(""); setView("review"); }, disabled: !canSubmit, variant: "primary" }
+        ? { label: "Review", icon: ArrowRightIcon, onAction: () => { setError(""); showView("review"); }, disabled: !canSubmit, variant: "primary" }
         : { label: busy ? "Saving" : submitLabel, icon: CheckIcon, onAction: submit, disabled: !canSubmit, variant: "primary" })
   );
   // proposing sends it to the deciding circle's members at once, so the
   // review says who'll be asked and how it's decided
   const decidingCircle = hostCircle ?? meetingCircle;
   const deciders = decidingCircle?.members.filter((m) => m !== profile.id).length ?? 0;
-  useEffect(() => {
-    if (reviewing) document.querySelector("main")?.scrollTo({ top: 0 });
-  }, [reviewing]);
 
   // The error sits at the foot of the form, and on mobile the submit that
   // caused it is the top bar's check, so it's brought into view — on every
@@ -817,7 +828,7 @@ export function EventFormPage(props: EventFormPageProps) {
                   />
                 </>
               )}
-              <MenuRow onClick={() => openView("reminders")} icon={BellAlertIcon} label="Reminders" detail={remindersSummary(upcoming)} />
+              <MenuRow onClick={() => openView("reminders")} icon={BellAlertIcon} label="Reminders" detail={remindersSummary(toHours(chosen))} />
             </section>
           {error && (
             <div ref={errorRef} role="alert" className="order-7 flex items-start gap-2 border border-ink bg-tint-danger px-4 py-3 font-sans text-sm font-semibold text-on-action">
