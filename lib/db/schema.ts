@@ -300,8 +300,8 @@ export const events = pgTable(
     // within the hour: whoever did that knows the slot's empty, and an event
     // made at 9:40 shouldn't vanish at 9:45. Its host is still warned.
     autoCancel: boolean("auto_cancel").notNull().default(true),
-    // when the people going are reminded of it, in hours before it, any of
-    // lib/events.util.ts's REMINDERS, as its organizer chose; none is none
+    // when the people going are reminded of it, in hours before it, as its
+    // organizer chose (up to MAX_REMINDERS, lib/events.util.ts); none is none
     reminders: smallint("reminders").array().$type<ReminderHours[]>().notNull().default(sql`'{24}'::smallint[]`),
     // the reminders (in hours before it) the people going have been queued,
     // or that there was nothing to remind them of: it was created, or moved,

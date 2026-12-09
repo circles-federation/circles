@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   attendeeIds,
-  availableReminders,
   defaultEventTimes,
   defaultReminders,
   endAfterStartMoves,
@@ -14,6 +13,11 @@ import {
   isMyEvent,
   meetingLink,
   normalizeReminders,
+  reminderDraft,
+  reminderHours,
+  reminderKind,
+  reminderStillToCome,
+  isReminder,
   remindersSummary,
   remindersWithin,
   roleKey,
@@ -154,12 +158,12 @@ describe("validateEventDraft", () => {
   });
 
   describe("reminders", () => {
-    it("accepts the offered hours, in any order and none", () => {
+    it("accepts any hours in range, in any order and none", () => {
       expect(validateEventDraft(draft({ reminders: [1, 24] }))).toBeNull();
       expect(validateEventDraft(draft({ reminders: [] }))).toBeNull();
     });
     it("rejects anything else", () => {
-      expect(validateEventDraft(draft({ reminders: [5 as never] }))).toMatch(/remind/);
+      expect(validateEventDraft(draft({ reminders: [1, 2, 3, 4] }))).toMatch(/remind/);
     });
   });
 
@@ -224,43 +228,52 @@ describe("event times", () => {
 });
 
 describe("reminders", () => {
-  it("offers all of them while the date or time isn't set", () => {
-    expect(availableReminders({ date: "", start: "" })).toEqual([24, 2, 1]);
+  it("reads a typed reminder as hours", () => {
+    expect(reminderHours({ amount: "5", unit: "hours" })).toBe(5);
+    expect(reminderHours({ amount: "3", unit: "days" })).toBe(72);
+    for (const amount of ["", "0", "1.5", "-2", "abc"]) expect(reminderHours({ amount, unit: "hours" })).toBeNull();
+    expect(reminderHours({ amount: "15", unit: "days" })).toBeNull();
+    expect(reminderHours({ amount: "337", unit: "hours" })).toBeNull();
   });
-  it("offers those further off than the start", () => {
+  it("shows whole days as days", () => {
+    expect(reminderDraft(48)).toEqual({ amount: "2", unit: "days" });
+    expect(reminderDraft(36)).toEqual({ amount: "36", unit: "hours" });
+  });
+  it("knows which can still come before the start", () => {
     // starts 10:00, now 09:00: an hour away exactly, so not even 1h
-    expect(availableReminders({ date: "2026-11-10", start: "10:00" })).toEqual([]);
-    expect(availableReminders({ date: "2026-11-10", start: "10:01" })).toEqual([1]);
-    expect(availableReminders({ date: "2026-11-10", start: "11:30" })).toEqual([2, 1]);
-    expect(availableReminders({ date: "2026-11-12", start: "09:00" })).toEqual([24, 2, 1]);
+    expect(reminderStillToCome({ date: "2026-11-10", start: "10:00" }, 1)).toBe(false);
+    expect(reminderStillToCome({ date: "2026-11-10", start: "10:01" }, 1)).toBe(true);
+    expect(reminderStillToCome({ date: "", start: "" }, 24)).toBe(true);
   });
-  it("defaults to the longest one still to come, or none", () => {
-    expect(defaultReminders([24, 2, 1])).toEqual([24]);
-    expect(defaultReminders([2, 1])).toEqual([2]);
-    expect(defaultReminders([1])).toEqual([1]);
-    expect(defaultReminders([])).toEqual([]);
+  it("defaults to a day, or sooner, or none", () => {
+    expect(defaultReminders({ date: "2026-11-12", start: "09:00" })).toEqual([24]);
+    expect(defaultReminders({ date: "2026-11-10", start: "11:30" })).toEqual([2]);
+    expect(defaultReminders({ date: "2026-11-10", start: "10:30" })).toEqual([1]);
+    expect(defaultReminders({ date: "2026-11-10", start: "09:30" })).toEqual([]);
   });
   it("summarises", () => {
     expect(remindersSummary([])).toBe("None");
     expect(remindersSummary([24])).toBe("1 day before");
-    expect(remindersSummary([1, 24])).toBe("1 day and 1 hour before");
-    expect(remindersSummary([24, 2, 1])).toBe("1 day, 2 hours and 1 hour before");
+    expect(remindersSummary([1, 72, 1])).toBe("3 days and 1 hour before");
+    expect(remindersSummary([48, 5, 1])).toBe("2 days, 5 hours and 1 hour before");
   });
-  it("normalizes to the offered hours, once each, longest first", () => {
+  it("normalizes to each once, longest first, up to three", () => {
     expect(normalizeReminders([1, 24, 1])).toEqual([24, 1]);
     expect(normalizeReminders([])).toEqual([]);
-    expect(normalizeReminders([3])).toBeNull();
-    expect(normalizeReminders("24")).toBeNull();
-    expect(normalizeReminders(undefined)).toBeNull();
+    for (const bad of [[0], [1.5], [337], ["24"], [1, 2, 3, 4], "24", undefined]) expect(normalizeReminders(bad)).toBeNull();
+  });
+  it("names a notification kind for each", () => {
+    expect([24, 2, 72].map(reminderKind)).toEqual(["reminder", "reminder_2h", "reminder_72h"]);
+    expect(isReminder("reminder_72h")).toBe(true);
+    expect(isReminder("short")).toBe(false);
   });
   it("remindersWithin: the ones an event is already inside of", () => {
-    expect(remindersWithin({ date: "2026-11-12", start: "09:00" })).toEqual([]);
-    expect(remindersWithin({ date: "2026-11-11", start: "08:00" })).toEqual([24]);
-    expect(remindersWithin({ date: "2026-11-10", start: "10:30" })).toEqual([24, 2]);
-    expect(remindersWithin({ date: "2026-11-10", start: "09:30" })).toEqual([24, 2, 1]);
+    expect(remindersWithin({ date: "2026-11-12", start: "09:00" }, [24, 2])).toEqual([]);
+    expect(remindersWithin({ date: "2026-11-12", start: "09:00" }, [72, 24])).toEqual([72]);
+    expect(remindersWithin({ date: "2026-11-10", start: "10:30" }, [24, 2, 1])).toEqual([24, 2]);
   });
   it("remindersWithin: nothing for an event that's already started", () => {
-    expect(remindersWithin({ date: "2026-11-10", start: "08:00" })).toEqual([]);
+    expect(remindersWithin({ date: "2026-11-10", start: "08:00" }, [24])).toEqual([]);
   });
 });
 

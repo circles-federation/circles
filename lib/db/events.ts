@@ -405,7 +405,7 @@ async function writeEvent(tx: Tx, event: Event, options: { notifyMembers?: boole
     description: event.description,
     reminders: event.reminders ?? DEFAULT_REMINDERS,
     // created this close, its people have only just heard of it
-    remindedHours: remindersWithin(event),
+    remindedHours: remindersWithin(event, event.reminders ?? DEFAULT_REMINDERS),
     autoCancel: !startsWithinTheHour(event),
     seriesId: event.repeat?.seriesId ?? null,
   });
@@ -530,7 +530,10 @@ async function createConsentEvent(memberId: number, template: Template, first: E
 export async function approveHostedEvent(tx: Tx, id: string, actorId: number | null): Promise<void> {
   const [row] = await tx.select().from(events).where(eq(events.id, id));
   if (!row || row.approvedAt !== null || row.cancelledAt !== null) return;
-  await tx.update(events).set({ approvedAt: new Date() }).where(eq(events.id, id));
+  // reminders whose time came while it waited are counted as done, since the
+  // approval email has only just told everyone
+  const remindedHours = [...new Set([...row.remindedHours, ...remindersWithin(row, row.reminders)])];
+  await tx.update(events).set({ approvedAt: new Date(), remindedHours }).where(eq(events.id, id));
   // approving is what makes it visible to its circle, so tell them — in this
   // same transaction, so an approval can't happen without its emails
   await enqueueProposalApprovalNotifications(tx, row, actorId);
@@ -708,7 +711,7 @@ export async function updateEventDetails(memberId: number, id: string, details: 
         await enqueueGuestUpdates(tx, target, { was, ...(andLater ? { andLater } : {}) });
       }
       // a new start time sets the reminder going again: due afresh when it's
-      // moved further out, and skipped when it's moved to within a day, since
+      // moved further out, and skipped when it's moved to within its range, since
       // the change email just told everyone
       const rescheduled = !!before && date !== undefined && (date !== before.date || fields.start !== before.start);
       if (rescheduled) {
@@ -717,7 +720,7 @@ export async function updateEventDetails(memberId: number, id: string, details: 
       }
       // a reminder turned on once its time has come would arrive late, all at
       // once, so it's counted as done
-      const lateReminders = !rescheduled && before ? fields.reminders.filter((h) => !(before.reminders ?? []).includes(h) && remindersWithin(before).includes(h)) : [];
+      const lateReminders = !rescheduled && before ? remindersWithin(before, fields.reminders).filter((h) => !(before.reminders ?? []).includes(h)) : [];
       await tx
         .update(events)
         .set({
@@ -727,7 +730,7 @@ export async function updateEventDetails(memberId: number, id: string, details: 
           // afresh, and not cancelled automatically if it's now within the hour
           ...(rescheduled
             ? {
-                remindedHours: remindersWithin({ date, start: fields.start }),
+                remindedHours: remindersWithin({ date, start: fields.start }, fields.reminders),
                 slotsWarnedAt: null,
                 autoCancel: !startsWithinTheHour({ date, start: fields.start }),
               }

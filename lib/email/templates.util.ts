@@ -539,7 +539,7 @@ function updatedEventEmail(n: EventNotificationData): Body {
 
 export const youAndOthers = (others: number) => `You and ${others} ${others === 1 ? "other" : "others"}`;
 
-/* To someone going: it's coming up within a day. The when and where again,
+/* To someone going: it's coming up. The when and where again,
    their own slot if they hold one, and — where it can still make a difference
    — the slots still short of people, since an event whose required slot is
    empty 15 minutes before it starts is cancelled (lib/roles.util.ts). */

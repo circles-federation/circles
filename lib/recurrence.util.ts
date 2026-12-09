@@ -38,12 +38,15 @@ export function addDays(iso: string, n: number): string {
 }
 
 // "today", "tomorrow" or "on Thu": how a reminder sent on `today` names the
-// day of an event on `date`
+// day of an event on `date`. A week or more off, a weekday alone would read
+// as this week's, so it's "on Thu, Nov 19"
 export function relativeDayWord(date: string, today: string | undefined): string {
   if (today === date) return "today";
   if (today && addDays(today, 1) === date) return "tomorrow";
   const day = parseDay(date);
-  return isNaN(day.getTime()) ? "soon" : `on ${WEEKDAYS[day.getDay()]}`;
+  if (isNaN(day.getTime())) return "soon";
+  const weekday = `on ${WEEKDAYS[day.getDay()]}`;
+  return today && date >= addDays(today, 7) ? `${weekday}, ${day.toLocaleDateString("en-US", { month: "short", day: "numeric" })}` : weekday;
 }
 
 // today in this machine's own timezone, as isPastEvent reckons it

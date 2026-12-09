@@ -93,7 +93,9 @@ describe("relativeDayWord / localDay", () => {
   it("names today, tomorrow, or the weekday", () => {
     expect(relativeDayWord("2026-11-10", "2026-11-10")).toBe("today");
     expect(relativeDayWord("2026-11-11", "2026-11-10")).toBe("tomorrow");
-    expect(relativeDayWord("2026-12-01", "2026-11-10")).toBe("on Tue");
+    expect(relativeDayWord("2026-11-16", "2026-11-10")).toBe("on Mon");
+    // a week or more off, the date too
+    expect(relativeDayWord("2026-12-01", "2026-11-10")).toBe("on Tue, Dec 1");
     expect(relativeDayWord("2026-12-01", undefined)).toBe("on Tue");
     expect(relativeDayWord("nonsense", "2026-11-10")).toBe("soon");
   });

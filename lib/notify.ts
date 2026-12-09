@@ -40,7 +40,7 @@ import { localDay } from "@/lib/recurrence.util";
    safety net for anything that failed, was left over from before a restart, or
    was queued by another server. The database decides which rows a given drain
    may take, so they never double-send. The poller also queues reminders as
-   events come within a day of starting (enqueueReminders), and drains
+   events come within their reminder times (enqueueReminders), and drains
    bulletin announcements' emails the same way (deliverAnnouncementNotifications).
 
    The daily digest (deliverDigests) rides the same poller: it isn't triggered
@@ -355,7 +355,7 @@ export async function deliverDigests(now: Date = new Date()): Promise<void> {
   }
 }
 
-// queue reminders for whatever has come within a day of starting, warn
+// queue reminders for whatever has come within its reminder times, warn
 // hosts of slots still short within the hour (and cancel what's still short
 // at 15 minutes), then send all that along with anything else waiting
 async function remindThenDeliver(): Promise<void> {
