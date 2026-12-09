@@ -30,6 +30,10 @@ describe("writing to a circle", () => {
     await expect(sendMessage(3, "nope", note())).rejects.toThrow(/isn't taking messages/);
   });
 
+  it("refuses one from a member of the circle", async () => {
+    await expect(sendMessage(1, "garden", note())).rejects.toThrow(/their own circle/);
+  });
+
   it("refuses an invalid message, and a sender with no address to answer", async () => {
     await expect(sendMessage(3, "garden", note({ subject: "" }))).rejects.toThrow(/subject/);
     await expect(sendMessage(3, "garden", note({ consent: false }))).rejects.toThrow(/replied to by email/);
@@ -102,10 +106,13 @@ describe("handling a message", () => {
 describe("telling the circle", () => {
   it("lists every member but the sender, with an address only for those taking email", async () => {
     await setNotify(2, { email: false });
-    const { id } = await sendMessage(1, "garden", note());
+    const { id } = await sendMessage(3, "garden", note());
+    // someone who has joined since writing is still not told of their own
+    await join("garden", 3);
     const notice = await getMessageNoticeData(id);
-    expect(notice).toMatchObject({ circleName: "Garden", senderName: "Member 1", subject: "Hello" });
-    expect(notice?.recipients).toEqual([{ memberId: 2, name: "Member 2" }]);
+    expect(notice).toMatchObject({ circleName: "Garden", senderName: "Member 3", subject: "Hello" });
+    expect(notice?.recipients.map((r) => r.memberId).sort()).toEqual([1, 2]);
+    expect(notice?.recipients.find((r) => r.memberId === 2)).toEqual({ memberId: 2, name: "Member 2" });
     expect(await getMessageNoticeData("nope")).toBeNull();
   });
 });

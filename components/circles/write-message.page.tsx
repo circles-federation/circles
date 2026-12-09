@@ -7,6 +7,7 @@ import { Avatar, ConfirmModal, PageContainer, useToast } from "@/components/shar
 import { useAppState } from "@/components/providers/app-state-provider";
 import { useBackHandler } from "@/components/providers/back-handler-provider";
 import { useTopBarAction } from "@/components/providers/top-bar-action-provider";
+import { isCircleMember } from "@/lib/circles.util";
 import { fmtDateTime } from "@/lib/format.util";
 import { useClock } from "@/lib/hooks";
 import { MESSAGE_SUBJECT_MAX, validateMessage } from "@/lib/messages.util";
@@ -28,7 +29,8 @@ interface WriteMessagePageProps {
    the address, under the sheet. Send is the top bar's, off until it's all
    there; a refusal from the server (too many sent lately, say) shows under
    the sheet. Back asks before letting a draft go. Sent, it goes back where
-   it came from and says so. */
+   it came from and says so. One of its members can open it, to see what
+   writers see, but can't send. */
 export function WriteMessagePage({ circle, onDone }: WriteMessagePageProps) {
   const { profile, sendMessage } = useAppState();
   const { showToast } = useToast();
@@ -40,7 +42,8 @@ export function WriteMessagePage({ circle, onDone }: WriteMessagePageProps) {
   const [sent, setSent] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmingDiscard, setConfirmingDiscard] = useState(false);
-  const ready = validateMessage({ subject, body, consent }) === null;
+  const isMember = isCircleMember(circle, profile.id);
+  const ready = !isMember && validateMessage({ subject, body, consent }) === null;
   const dirty = !sent && (subject.trim() !== "" || body.trim() !== "");
 
   async function send() {
@@ -89,23 +92,29 @@ export function WriteMessagePage({ circle, onDone }: WriteMessagePageProps) {
         </div>
       </Letter>
 
-      {/* their agreement to be answered by email, which is how they will be */}
-      <button
-        type="button"
-        role="checkbox"
-        aria-checked={consent}
-        onClick={() => setConsent((c) => !c)}
-        className="mt-8 flex cursor-pointer items-start gap-3 border-0 bg-transparent p-0 text-left"
-      >
-        <span className={clsx("hit mt-0.5 flex size-5 shrink-0 items-center justify-center border-2 border-ink", consent ? "bg-ink text-paper" : "bg-paper")}>
-          {consent && <CheckIcon className="size-4" strokeWidth={3} aria-hidden />}
-        </span>
-        <span className="font-serif text-base leading-normal text-body">
-          {circle.name}&rsquo;s members may reply to me at <strong className="font-bold text-ink">{profile.email}</strong>.
-        </span>
-      </button>
-      {error && <p className="mt-3 font-serif text-sm text-danger">{error}</p>}
-      <p className="mt-4 font-serif text-sm text-soft">Only {circle.name}&rsquo;s members read it.</p>
+      {isMember ? (
+        <p className="mt-8 font-serif text-sm text-soft">Members can&rsquo;t send messages to their own circle.</p>
+      ) : (
+        <>
+          {/* their agreement to be answered by email, which is how they will be */}
+          <button
+            type="button"
+            role="checkbox"
+            aria-checked={consent}
+            onClick={() => setConsent((c) => !c)}
+            className="mt-8 flex cursor-pointer items-start gap-3 border-0 bg-transparent p-0 text-left"
+          >
+            <span className={clsx("hit mt-0.5 flex size-5 shrink-0 items-center justify-center border-2 border-ink", consent ? "bg-ink text-paper" : "bg-paper")}>
+              {consent && <CheckIcon className="size-4" strokeWidth={3} aria-hidden />}
+            </span>
+            <span className="font-serif text-base leading-normal text-body">
+              {circle.name}&rsquo;s members may reply to me at <strong className="font-bold text-ink">{profile.email}</strong>.
+            </span>
+          </button>
+          {error && <p className="mt-3 font-serif text-sm text-danger">{error}</p>}
+          <p className="mt-4 font-serif text-sm text-soft">Only {circle.name}&rsquo;s members read it.</p>
+        </>
+      )}
 
       {confirmingDiscard && (
         <ConfirmModal
