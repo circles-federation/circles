@@ -66,14 +66,16 @@ export async function getMessagesForMember(memberId: number): Promise<CircleMess
   return rows.map((r) => toMessage(r.message, r.readAt !== null));
 }
 
-/* Write to a circle: one with its Inbox on, from anyone signed in, as often
-   as PER_HOUR and PER_DAY allow. The reply address is the sender's own,
+/* Write to a circle: one with its Inbox on, from anyone signed in who isn't
+   in it, as often as PER_HOUR and PER_DAY allow. The reply address is the sender's own,
    taken now, and they must have agreed to it. */
 export async function sendMessage(senderId: number, circleId: string, input: MessageInput): Promise<{ id: string }> {
   const problem = validateMessage(input);
   if (problem) throw new MessageError(problem);
   const [circle] = await db.select().from(circles).where(eq(circles.id, circleId));
   if (!circle || circle.archivedAt || !circleHasInbox(circle)) throw new MessageError("That circle isn't taking messages.");
+  const [own] = await db.select({ id: circleMembers.memberId }).from(circleMembers).where(and(eq(circleMembers.circleId, circleId), eq(circleMembers.memberId, senderId)));
+  if (own) throw new MessageError("Members can't send messages to their own circle.");
   const [sender] = await db.select({ name: members.name, email: members.email }).from(members).where(eq(members.id, senderId));
   if (!sender?.email) throw new MessageError("Your account has no email address for them to reply to.");
 

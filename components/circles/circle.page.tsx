@@ -74,8 +74,6 @@ export function CirclePage({ circle: c, section, isMember, lastEditor, lastEdite
   const hasTasks = circleHasTasks(c);
   // a federation still waiting for delegates, which can't decide or hold anything
   const hold = useDelegateHold(c);
-  // writing to it in the app: while its Inbox is on, for anyone outside it
-  const canWrite = circleHasInbox(c) && !isMember;
   /* Posting on the bulletin and adding a task are in the top bar's menu, so
      whether their dialogs are open is kept here. On a phone each is a page
      of its own; on desktop a dialog over its section, so from another one it
@@ -192,7 +190,7 @@ export function CirclePage({ circle: c, section, isMember, lastEditor, lastEdite
             )
           }
           {...(childCircles.length > 0 ? { subCircles: childCircles.map((child) => <CircleCard key={child.id} c={child} onOpenCircle={onOpenCircle} showNeighborhoodChip={false} showKindEyebrow={false} />) } : {})}
-          {...(canWrite ? { writeHref: `/circles/${c.id}/write` } : {})}
+          {...(circleHasInbox(c) ? { writeHref: `/circles/${c.id}/write` } : {})}
         />
       )}
 
