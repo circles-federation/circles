@@ -1,5 +1,5 @@
 import type { PushMessage } from "./index";
-import { eventChanges, proposalWords, type EventNotificationData } from "@/lib/email/templates.util";
+import { eventChanges, proposalWords, youAndOthers, type EventNotificationData } from "@/lib/email/templates.util";
 import { fmtDateTime, fmtEventWhen, fmtTime, withArticle } from "@/lib/format.util";
 import { isEventProposal, proposalTitle } from "@/lib/proposals.util";
 import type { ProposalChanges, ProposalKind, ProposalLine, ProposalNoticeKind } from "@/lib/types";
@@ -68,7 +68,10 @@ export function eventNotificationPush(n: EventPushData): PushMessage {
     const Day = day.charAt(0).toUpperCase() + day.slice(1);
     const mine = n.mySlots ?? [];
     const short = (n.openSlots ?? []).map((s) => `${s.label} (${s.filled} of ${s.min})`);
+    const others = n.othersGoing;
     const body = line(
+      // first, so a lock screen doesn't cut it off
+      others !== undefined && (others === 0 ? "Only you so far" : `${youAndOthers(others)} going`),
       mine.length > 0 && `Signed up as ${mine.join(", ")}`,
       n.location,
       short.length > 0 && `Still short: ${short.join(", ")}`

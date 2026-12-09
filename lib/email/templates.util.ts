@@ -110,8 +110,10 @@ export interface EventNotificationData {
   // whether a short slot still gets it cancelled automatically (a "short"
   // warning says when, or that it won't be)
   autoCancel?: boolean;
-  // a reminder's: the slots the reader holds, the slots still short of their
-  // minimum, and the day it's sent (to say "today" or "tomorrow")
+  // a reminder's: how many besides the reader are going (members and guests),
+  // the slots the reader holds, the slots still short of their minimum, and
+  // the day it's sent (to say "today" or "tomorrow")
+  othersGoing?: number;
   mySlots?: string[];
   openSlots?: { label: string; min: number; filled: number }[];
   today?: string;
@@ -535,6 +537,8 @@ function updatedEventEmail(n: EventNotificationData): Body {
   };
 }
 
+export const youAndOthers = (others: number) => `You and ${others} ${others === 1 ? "other" : "others"}`;
+
 /* To someone going: it's coming up within a day. The when and where again,
    their own slot if they hold one, and — where it can still make a difference
    — the slots still short of people, since an event whose required slot is
@@ -544,9 +548,14 @@ function reminderEmail(n: EventNotificationData): Body {
   const dayWord = relativeDayWord(n.date, n.today);
   const at = `${dayWord} at ${fmtTime(n.start)}`;
   const mine = n.mySlots ?? [];
+  const others = n.othersGoing;
   const note = mine.length > 0
-    ? `You're signed up as ${listOf(mine)} for this ${noun}, ${at}.`
-    : `You're going to this ${noun}, ${at}.`;
+    ? `You're signed up as ${listOf(mine)} for this ${noun}, ${at}.${others === undefined ? "" : others === 0 ? " No one else is going so far." : ` ${youAndOthers(others)} are going.`}`
+    : others === undefined
+      ? `You're going to this ${noun}, ${at}.`
+      : others === 0
+        ? `You're the only one going to this ${noun} so far. It's ${at}.`
+        : `${youAndOthers(others)} are going to this ${noun}, ${at}.`;
   const open = n.openSlots ?? [];
   const openLines = open.map((s) => `${s.label}: ${s.filled} of ${s.min} needed`);
   const openNote = "If a required role is still empty 15 minutes before the start, the event is cancelled automatically.";

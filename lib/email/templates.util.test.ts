@@ -142,6 +142,15 @@ describe("eventNotificationEmail", () => {
     for (const s of subjects) expect(s).toContain("Seed swap");
   });
 
+  it("says in a reminder how many are going", () => {
+    const note = (othersGoing: number, mySlots: string[] = []) => eventNotificationEmail({ ...baseEvent, notice: "reminder", today: "2026-11-13", othersGoing, mySlots }).text;
+    expect(note(0)).toContain("You're the only one going to this event so far.");
+    expect(note(1)).toContain("You and 1 other are going to this event");
+    expect(note(4)).toContain("You and 4 others are going");
+    expect(note(2, ["Cook"])).toContain("You and 2 others are going.");
+    expect(note(0, ["Cook"])).toContain("No one else is going so far.");
+  });
+
   it("shows what an update moved, with the old value", () => {
     const mail = eventNotificationEmail({ ...baseEvent, notice: "updated", location: "The hall", change: { was: { date: "2026-11-14", start: "10:00", end: "12:00", location: "The garden" } } });
     expect(mail.text).toContain("The hall");

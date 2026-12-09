@@ -42,6 +42,11 @@ describe("event pushes", () => {
     expect(auto.title).toBe("Cancelled: Seed swap");
   });
 
+  it("leads a reminder with how many are going", () => {
+    expect(eventNotificationPush(event({ notice: "reminder", othersGoing: 0 })).body).toMatch(/^Only you so far · /);
+    expect(eventNotificationPush(event({ notice: "reminder", othersGoing: 2 })).body).toMatch(/^You and 2 others going · /);
+  });
+
   it("names a changed place", () => {
     const m = eventNotificationPush(event({ notice: "updated", location: "The hall", change: { was: { date: "2026-11-14", start: "10:00", end: "12:00", location: "The garden" } } }));
     expect(m.title).toBe("Changed: Seed swap");

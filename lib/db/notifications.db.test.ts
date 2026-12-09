@@ -3,7 +3,7 @@ import type { EventDetails, EventDraft } from "@/lib/events.util";
 import { cancelEvent, checkUnfilledSlots, createEvent, getEvent, setRsvp, toggleRoleSlot, updateEventDetails } from "./events";
 import { claimEventNotifications, enqueueReminders, markNotificationSent } from "./notifications";
 import { respondToProposal } from "./proposals";
-import { addCircle, addMember, ageNotice, enablePush, giveRole, join, noticeRows, queueOf, resetDb, setNotify } from "./testing";
+import { addCircle, addGuestRsvp, addMember, ageNotice, enablePush, giveRole, join, noticeRows, queueOf, resetDb, setNotify } from "./testing";
 
 const NOW = new Date("2026-11-05T12:00:00-05:00");
 const at = (iso: string) => new Date(`${iso}-05:00`);
@@ -182,6 +182,26 @@ describe("reminders", () => {
     expect(await queueOf(e.id)).not.toContain("reminder:1:email");
     expect(await enqueueReminders(at("2026-11-09T19:30"))).toBe(1);
     expect(await queueOf(e.id)).toContain("reminder:1:email");
+  });
+});
+
+describe("a reminder's turnout", () => {
+  const claimReminders = async () => (await claimEventNotifications(50, "email")).filter((n) => n.notice === "reminder");
+
+  it("counts everyone else going, members and confirmed guests, as of when it's sent", async () => {
+    const e = await make(1);
+    await setRsvp(2, e.id, true);
+    await enqueueReminders(at("2026-11-09T19:00"));
+    // after it was queued
+    await setRsvp(3, e.id, true);
+    await addGuestRsvp(e.id, 1, "ona@example.test");
+    expect((await claimReminders()).map((n) => [n.memberId, n.othersGoing]).sort()).toEqual([[1, 3], [2, 3]]);
+  });
+
+  it("is none for someone going alone", async () => {
+    await make(1);
+    await enqueueReminders(at("2026-11-09T19:00"));
+    expect((await claimReminders()).map((n) => n.othersGoing)).toEqual([0]);
   });
 });
 
