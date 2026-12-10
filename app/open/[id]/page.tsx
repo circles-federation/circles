@@ -4,6 +4,8 @@ import { notFound, redirect } from "next/navigation";
 import { PublicEventsPage } from "@/components/events/public-events.page";
 import { getPublicEvents } from "@/lib/db/public-events";
 import { getCurrentUserId } from "@/lib/session";
+import { getCircleById } from "@/lib/db/circles";
+import { isCircleMember } from "@/lib/circles.util";
 
 // the same list is read by the page and by its metadata, in one request
 const loadList = cache(getPublicEvents);
@@ -36,6 +38,10 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
   const { id } = await params;
   const list = await loadList(id);
   if (!list) notFound();
-  if (await getCurrentUserId()) redirect(list.isCity ? "/events" : `/circles/${list.circleId}/events`);
-  return <PublicEventsPage list={list} />;
+  // a member has these and more in the app, unless it's another neighborhood's
+  const memberId = await getCurrentUserId();
+  if (memberId && (list.isCity || isCircleMember((await getCircleById(list.circleId)) ?? undefined, memberId))) {
+    redirect(list.isCity ? "/events" : `/circles/${list.circleId}/events`);
+  }
+  return <PublicEventsPage list={list} signedIn={!!memberId} />;
 }

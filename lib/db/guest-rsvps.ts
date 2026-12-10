@@ -78,14 +78,16 @@ async function settleAnswer(tx: Tx, id: string, declined: boolean): Promise<void
    is sent one too (it's how they get back to their RSVP), but keeps the name it
    was confirmed with. Anyone can ask for one with anyone's address, so what
    comes back must never be the RSVP's id. */
-export async function startGuestRsvp(token: string, name: string, email: string, answer: GuestAnswer = GOING): Promise<{ handle: string; code: string; email: string; eventTitle: string; declined: boolean }> {
+export async function startGuestRsvp(token: string, name: string, email: string, answer: GuestAnswer = GOING, signedInEmail: string | null = null): Promise<{ handle: string; code: string; email: string; eventTitle: string; declined: boolean }> {
   const problem = validateGuest(name, email);
   if (problem) throw new GuestRsvpError(problem);
   const { declined, message } = cleanAnswer(answer);
   const address = email.trim();
   const { event, invitedBy } = await openEventFor(token);
-  // the address of a member is theirs to RSVP with by signing in
-  if (await getMemberByEmail(address)) throw new GuestRsvpError("That email belongs to a Circles member. Sign in to RSVP.");
+  // the address of a member is theirs to RSVP with by signing in, unless they
+  // are signed in and can't see this event (so can't RSVP as a member)
+  const ownAddress = !!signedInEmail && signedInEmail.trim().toLowerCase() === address.toLowerCase();
+  if (!ownAddress && (await getMemberByEmail(address))) throw new GuestRsvpError("That email belongs to a Circles member. Sign in to RSVP.");
 
   const [sent] = await db.select({ lastSent: max(eventGuestRsvps.codeSentAt) }).from(eventGuestRsvps).where(sql`lower(${eventGuestRsvps.email}) = lower(${address})`);
   const wait = cooldownError(sent?.lastSent ?? null);

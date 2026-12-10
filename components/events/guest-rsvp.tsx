@@ -37,6 +37,8 @@ interface GuestRsvpProps {
   token: string;
   // this browser's confirmed RSVP, if it has one
   guest: GuestAnswered | null;
+  // a signed-in member RSVPing as a guest, whose details start filled in
+  viewer?: { name: string; email: string } | null;
   // who'll read a note left with "can't go", finishing "Only … will see it."
   readers: string;
 }
@@ -48,7 +50,7 @@ interface GuestRsvpProps {
    here and opens the dialog ready to confirm with one press. Once this browser has
    answered, the button says how, and can change it with no new code, or take
    it back. */
-export function GuestRsvp({ token, guest, readers }: GuestRsvpProps) {
+export function GuestRsvp({ token, guest, viewer = null, readers }: GuestRsvpProps) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   // the answer the dialog is sending, and the note that goes with a "can't go"
@@ -56,8 +58,8 @@ export function GuestRsvp({ token, guest, readers }: GuestRsvpProps) {
   const [message, setMessage] = useState("");
   const [editing, setEditing] = useState(false);
   const [step, setStep] = useState<Step>("form");
-  const [name, setName] = useState("");
-  const [email, setEmail] = useState("");
+  const [name, setName] = useState(viewer?.name ?? "");
+  const [email, setEmail] = useState(viewer?.email ?? "");
   // names the emailed code until it's entered, which is when the RSVP's id comes back
   const [handle, setHandle] = useState("");
   const [id, setId] = useState("");

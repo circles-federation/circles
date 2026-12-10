@@ -18,7 +18,7 @@ const dayLabel = (iso: string) => {
    PublicEventList alone, so no member id can reach it: a host's first name and
    how many are going, never who. A Server Component, like the shared event
    page. */
-export function PublicEventsPage({ list }: { list: PublicEventList }) {
+export function PublicEventsPage({ list, signedIn = false }: { list: PublicEventList; signedIn?: boolean }) {
   return (
     <div className="relative isolate min-h-dvh overflow-x-clip bg-page px-6 pt-[calc(2rem+env(safe-area-inset-top))] pb-[calc(3rem+env(safe-area-inset-bottom))] [--top-bar-height:0px]">
       <MastheadGlow tall />
@@ -63,6 +63,7 @@ export function PublicEventsPage({ list }: { list: PublicEventList }) {
           )}
         </section>
 
+        {!signedIn && (
         <footer className="mt-12 border border-ink bg-paper p-6">
           <h2 className="font-sans text-2xl leading-tight font-extrabold tracking-heading">Have an event of your own?</h2>
           <p className="mt-2 max-w-[30em] font-serif text-lg text-body">Join Circles to host events, RSVP in a tap and organize with your neighbors.</p>
@@ -76,6 +77,7 @@ export function PublicEventsPage({ list }: { list: PublicEventList }) {
             </Link>
           </p>
         </footer>
+        )}
       </div>
     </div>
   );

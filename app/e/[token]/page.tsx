@@ -5,6 +5,7 @@ import { notFound, redirect } from "next/navigation";
 import { SharedEventPage } from "@/components/events/shared-event.page";
 import { getSharedEvent } from "@/lib/db/event-shares";
 import { getVisibleEvent } from "@/lib/db/events";
+import { getMemberById } from "@/lib/db/members";
 import { findGuestRsvp } from "@/lib/db/guest-rsvps";
 import { GUEST_COOKIE, guestIdsFrom } from "@/lib/guest-rsvp.util";
 import { meetingLink } from "@/lib/events.util";
@@ -57,5 +58,9 @@ export default async function Page({ params }: { params: Promise<{ token: string
   if (memberId && (await getVisibleEvent(memberId, event.eventId))) redirect(`/events/${event.eventId}`);
 
   const guest = await findGuestRsvp(guestIdsFrom((await cookies()).get(GUEST_COOKIE)?.value), event.eventId);
-  return <SharedEventPage event={event} guest={guest} />;
+  // signed in but not someone this event is shown to: they RSVP as a guest,
+  // with their own name and address filled in
+  const me = memberId ? await getMemberById(memberId) : null;
+  const viewer = me?.email ? { name: [me.name, me.lastName].filter(Boolean).join(" "), email: me.email } : null;
+  return <SharedEventPage event={event} guest={guest} viewer={viewer} />;
 }

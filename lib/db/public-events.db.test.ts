@@ -150,6 +150,15 @@ describe("a guest RSVPing to an open event", () => {
     expect((await getPublicEvents("the903"))!.events[0]!.going).toBe(2);
   });
 
+  it("refuses a member's address, unless they're signed in as that member", async () => {
+    const e = await make();
+    await expect(startGuestRsvp(e.id, "Cy", "m3@example.test")).rejects.toThrow(/belongs to a Circles member/);
+    await expect(startGuestRsvp(e.id, "Cy", "m3@example.test", undefined, "m2@example.test")).rejects.toThrow(/belongs to a Circles member/);
+    const started = await startGuestRsvp(e.id, "Cy", "M3@example.test", undefined, "m3@example.test");
+    await confirmGuestRsvp(started.handle, started.code);
+    expect((await getEvent(e.id))?.guests).toEqual(["Cy"]);
+  });
+
   it("stops at once when the event is taken off the public page; the guest stays on the list", async () => {
     const e = await make();
     const started = await startGuestRsvp(e.id, "Ona Park", "ona@example.test");
