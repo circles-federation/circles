@@ -3,7 +3,6 @@
 import { cookies } from "next/headers";
 import { after } from "next/server";
 import { cancelGuestRsvp, confirmGuestRsvp, GUEST_CODE_MINUTES, GuestRsvpError, peekGuestRsvp, renewGuestCode, setGuestAnswer, startGuestRsvp, stopGuestEmails, type GuestAnswer } from "@/lib/db/guest-rsvps";
-import { getMemberById } from "@/lib/db/members";
 import { getCurrentUserId } from "@/lib/session";
 import { takeAllowance } from "@/lib/code-allowance";
 import { sendEmail } from "@/lib/email";
@@ -57,9 +56,7 @@ export async function startGuestRsvpAction(token: string, name: string, email: s
     const problem = validateGuest(name, email);
     if (problem) return { ok: false, error: problem };
     await takeAllowance();
-    const memberId = await getCurrentUserId();
-    const me = memberId ? await getMemberById(memberId) : null;
-    const started = await startGuestRsvp(token, name, email, answer, me?.email ?? null);
+    const started = await startGuestRsvp(token, name, email, answer, await getCurrentUserId());
     const failed = await sendCode(token, started.handle, started);
     return failed ? { ok: false, error: failed } : { ok: true, handle: started.handle, ...devCode(started.code) };
   } catch (err) {

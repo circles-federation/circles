@@ -251,8 +251,9 @@ export async function getOpenEvents(circleId: string, now: Date = new Date()): P
         isNotNull(events.approvedAt),
         isNull(events.cancelledAt),
         or(isNull(events.kind), sql`${events.kind} <> 'meeting'`),
-        // the day before too: one running past midnight is still on
-        gte(events.date, addDays(localDay(now), -1))
+        // today on, and yesterday's only if it ran past midnight, so what has
+        // ended doesn't count against the limit
+        or(gte(events.date, localDay(now)), and(eq(events.date, addDays(localDay(now), -1)), sql`${events.end} < ${events.start}`))
       )
     )
     .orderBy(asc(events.date), asc(events.start))

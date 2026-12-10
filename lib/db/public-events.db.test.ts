@@ -150,13 +150,26 @@ describe("a guest RSVPing to an open event", () => {
     expect((await getPublicEvents("the903"))!.events[0]!.going).toBe(2);
   });
 
-  it("refuses a member's address, unless they're signed in as that member", async () => {
+  it("refuses a member's address, unless they're signed in as that member and can't see the event", async () => {
     const e = await make();
     await expect(startGuestRsvp(e.id, "Cy", "m3@example.test")).rejects.toThrow(/belongs to a Circles member/);
-    await expect(startGuestRsvp(e.id, "Cy", "m3@example.test", undefined, "m2@example.test")).rejects.toThrow(/belongs to a Circles member/);
-    const started = await startGuestRsvp(e.id, "Cy", "M3@example.test", undefined, "m3@example.test");
+    // someone else's session doesn't unlock it
+    await expect(startGuestRsvp(e.id, "Cy", "m3@example.test", undefined, 2)).rejects.toThrow(/belongs to a Circles member/);
+    // a member who can see the event RSVPs as a member, not a guest
+    await expect(startGuestRsvp(e.id, "Mo", "m2@example.test", undefined, 2)).rejects.toThrow(/belongs to a Circles member/);
+    const started = await startGuestRsvp(e.id, "Cy", "M3@example.test", undefined, 3);
     await confirmGuestRsvp(started.handle, started.code);
     expect((await getEvent(e.id))?.guests).toEqual(["Cy"]);
+  });
+
+  it("closes the public address of a cancelled event, and its emails stop pointing at it", async () => {
+    const e = await make();
+    const started = await startGuestRsvp(e.id, "Ona Park", "ona@example.test");
+    const id = await guestRsvpId(started.handle);
+    await confirmGuestRsvp(started.handle, started.code);
+    await cancelEvent(1, e.id);
+    expect(await getSharedEvent(e.id)).toBeNull();
+    expect((await getGuestForStopPage(id))?.token).toBeNull();
   });
 
   it("stops at once when the event is taken off the public page; the guest stays on the list", async () => {

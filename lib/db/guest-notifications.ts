@@ -119,7 +119,7 @@ export async function claimGuestNotifications(limit: number): Promise<PendingGue
         hostCircleName: hostCircle.name,
         organizerName: organizer.name,
         // an event open to the public is reached by its own id when no link of the inviter's is live
-        shareToken: sql<string | null>`coalesce(${eventShareLinks.token}, case when ${events.isPublic} then ${events.id} end)`,
+        shareToken: sql<string | null>`coalesce(${eventShareLinks.token}, case when ${events.isPublic} and ${events.cancelledAt} is null then ${events.id} end)`,
         frequency: eventSeries.frequency,
         startsOn: eventSeries.startsOn,
         until: eventSeries.until,

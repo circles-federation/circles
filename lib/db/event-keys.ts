@@ -18,5 +18,6 @@ export async function eventForKey(key: string): Promise<{ event: Event; sharerId
   const event = await getEvent(link ? link.eventId : key);
   if (!event || isMeeting(event) || awaitingConsent(event)) return null;
   if (link) return { event, sharerId: link.memberId };
-  return event.public ? { event, sharerId: null } : null;
+  // a cancelled open event closes its address; a share link keeps working, since guests were told of it that way
+  return event.public && !event.cancelled ? { event, sharerId: null } : null;
 }
