@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { ChevronRightIcon } from "@heroicons/react/24/outline";
 import { DateTile } from "./date-tile";
 import { EmptyState, Eyebrow, MastheadGlow } from "@/components/shared";
 import { meetingLink } from "@/lib/events.util";
@@ -53,6 +54,7 @@ export function PublicEventsPage({ list }: { list: PublicEventList }) {
                           {e.going > 0 && ` · ${e.going} going`}
                         </span>
                       </span>
+                      <ChevronRightIcon className="mt-1 size-5 shrink-0" strokeWidth={2.5} aria-hidden />
                     </Link>
                   </li>
                 );

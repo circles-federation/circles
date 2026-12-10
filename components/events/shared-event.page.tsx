@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { XCircleIcon, CheckCircleIcon } from "@heroicons/react/24/outline";
+import { ArrowLeftIcon, XCircleIcon, CheckCircleIcon } from "@heroicons/react/24/outline";
 import clsx from "clsx";
 import { EventFacts } from "./event-facts";
 import { EventHeader } from "./event-header";
@@ -32,6 +32,15 @@ export function SharedEventPage({ event: e, guest }: SharedEventPageProps) {
       <MastheadGlow tall />
       <div className="mx-auto w-full max-w-170 min-[960px]:max-w-270">
         <p className="font-sans text-sm font-extrabold tracking-heading">Circles</p>
+        {e.openCircleId && e.circleName && (
+          <Link
+            href={`/open/${encodeURIComponent(e.openCircleId)}`}
+            className="ink-press mt-6 flex min-h-14 w-full items-center gap-3 border border-ink bg-paper px-4 py-3 font-sans text-lg font-bold text-ink no-underline min-[600px]:w-fit"
+          >
+            <ArrowLeftIcon className="size-6 shrink-0" strokeWidth={2.5} aria-hidden />
+            <span className="wrap-anywhere">All events in {e.circleName}</span>
+          </Link>
+        )}
         <p className="mt-6 font-serif text-lg text-body">{e.sharedBy ? `${e.sharedBy} invited you to` : "Open to the public"}</p>
 
         <div className="mt-3">
@@ -98,14 +107,6 @@ export function SharedEventPage({ event: e, guest }: SharedEventPageProps) {
             </section>
           </div>
         </div>
-
-        {e.openCircleId && e.circleName && (
-          <p className="mt-12 border-t border-ink pt-6 font-sans text-sm">
-            <Link href={`/open/${encodeURIComponent(e.openCircleId)}`} className="font-bold text-ink underline underline-offset-2">
-              More events open to the public in {e.circleName}
-            </Link>
-          </p>
-        )}
       </div>
     </div>
   );
