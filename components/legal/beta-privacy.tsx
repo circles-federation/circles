@@ -47,7 +47,7 @@ export function BetaPrivacy() {
 
       <LegalHeading>What Circles never does</LegalHeading>
       <LegalParagraph>
-        Circles doesn&apos;t sell your information, show ads, use trackers or analytics, or use your information to train AI. Its cookies keep you signed in and, if you RSVP as a guest, remember on that device that you did.
+        Circles doesn&apos;t sell your information, show ads, use trackers or analytics, or use your information to train AI. Its cookies keep you signed in and, if you RSVP as a guest, remember on that device that you did, so your next RSVP there with the same email needs no new code.
       </LegalParagraph>
 
       <LegalHeading>Who else handles it</LegalHeading>
