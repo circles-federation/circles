@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { ChevronRightIcon } from "@heroicons/react/24/outline";
 import { DateTile } from "./date-tile";
-import { EmptyState, Eyebrow, MastheadGlow } from "@/components/shared";
+import { ButtonLink, EmptyState, Eyebrow, MastheadGlow } from "@/components/shared";
 import { meetingLink } from "@/lib/events.util";
 import { MONTHS, WEEKDAYS, fmtTime, parseDay } from "@/lib/format.util";
 import type { PublicEventList } from "@/lib/types";
@@ -63,13 +63,14 @@ export function PublicEventsPage({ list }: { list: PublicEventList }) {
           )}
         </section>
 
-        <footer className="mt-12 border-t border-ink pt-6">
-          <p className="max-w-[36em] font-serif text-base leading-normal text-body">Circles is where neighbors in Providence organize together.</p>
-          <p className="mt-3 font-sans text-sm">
-            <Link href="/join" className="font-bold text-ink underline underline-offset-2">
-              Join
-            </Link>
-            <span className="text-soft"> · </span>
+        <footer className="mt-12 border border-ink bg-paper p-6">
+          <h2 className="font-sans text-2xl leading-tight font-extrabold tracking-heading">Have an event of your own?</h2>
+          <p className="mt-2 max-w-[30em] font-serif text-lg text-body">Join Circles to host events, RSVP in a tap and organize with your neighbors.</p>
+          <ButtonLink href={list.isCity ? "/join" : `/join?neighborhood=${encodeURIComponent(list.circleId)}`} size="default" className="mt-5 w-full py-4 text-sm min-[600px]:w-fit">
+            Join Circles
+          </ButtonLink>
+          <p className="mt-4 font-sans text-sm text-soft">
+            Already a member?{" "}
             <Link href="/" className="font-bold text-ink underline underline-offset-2">
               Sign in
             </Link>
