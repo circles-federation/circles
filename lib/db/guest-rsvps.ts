@@ -1,5 +1,5 @@
 import { createHash, randomInt, randomUUID, timingSafeEqual } from "node:crypto";
-import { and, count, eq, gt, inArray, isNotNull, isNull, lt, max, sql } from "drizzle-orm";
+import { and, count, desc, eq, gt, inArray, isNotNull, isNull, lt, max, sql } from "drizzle-orm";
 import { db, type Tx } from "./client";
 import { UserFacingError } from "./errors";
 import { eventForKey } from "./event-keys";
@@ -116,6 +116,62 @@ export async function startGuestRsvp(token: string, name: string, email: string,
         .returning({ id: eventGuestRsvps.id });
   if (!row) throw new GuestRsvpError("Something went wrong — try again in a moment.");
   return { handle, code, email: address, eventTitle: event.title, declined };
+}
+
+/* A browser that already confirmed this address, for any event, needn't prove
+   it again: the ids in its cookie are unguessable, so holding one whose
+   confirmed RSVP has this address shows the address was confirmed here. That
+   RSVP's id is what's returned, and null when there's no such proof (the
+   caller then sends a code as usual), so this never makes an RSVP for an
+   address the browser hasn't confirmed. */
+export async function confirmRememberedGuest(token: string, name: string, email: string, answer: GuestAnswer, knownIds: string[]): Promise<string | null> {
+  if (knownIds.length === 0) return null;
+  const problem = validateGuest(name, email);
+  if (problem) throw new GuestRsvpError(problem);
+  const { declined, message } = cleanAnswer(answer);
+  const address = email.trim();
+  const [proof] = await db
+    .select({ id: eventGuestRsvps.id })
+    .from(eventGuestRsvps)
+    .where(and(inArray(eventGuestRsvps.id, knownIds), isNotNull(eventGuestRsvps.confirmedAt), sql`lower(${eventGuestRsvps.email}) = lower(${address})`))
+    .limit(1);
+  if (!proof) return null;
+  const { event, invitedBy } = await openEventFor(token);
+  // an address that has since become a member's is theirs to RSVP with by signing in
+  if (await getMemberByEmail(address)) return null;
+  const [started] = await db
+    .select({ recent: count() })
+    .from(eventGuestRsvps)
+    .where(and(eq(eventGuestRsvps.eventId, event.id), gt(eventGuestRsvps.codeSentAt, new Date(Date.now() - 3_600_000))));
+  if ((started?.recent ?? 0) >= STARTS_PER_EVENT_PER_HOUR) throw new GuestRsvpError("Lots of people are RSVPing at once — try again in a little while.");
+  return db.transaction(async (tx) => {
+    const [existing] = await tx
+      .select()
+      .from(eventGuestRsvps)
+      .where(and(eq(eventGuestRsvps.eventId, event.id), sql`lower(${eventGuestRsvps.email}) = lower(${address})`))
+      .for("update");
+    const settled = { confirmedAt: existing?.confirmedAt ?? new Date(), codeHash: null, codeHandle: null, codeExpiresAt: null, declined, message, pendingDeclined: null, pendingMessage: null };
+    let id = existing?.id;
+    if (id) await tx.update(eventGuestRsvps).set(settled).where(eq(eventGuestRsvps.id, id));
+    else {
+      id = randomUUID();
+      await tx.insert(eventGuestRsvps).values({ id, eventId: event.id, invitedBy, name: name.trim(), email: address, codeSentAt: new Date(), ...settled });
+    }
+    await settleAnswer(tx, id, declined);
+    return id;
+  });
+}
+
+// the name and address this browser last confirmed, to start the next RSVP with
+export async function rememberedGuest(knownIds: string[]): Promise<{ name: string; email: string } | null> {
+  if (knownIds.length === 0) return null;
+  const [row] = await db
+    .select({ name: eventGuestRsvps.name, email: eventGuestRsvps.email })
+    .from(eventGuestRsvps)
+    .where(and(inArray(eventGuestRsvps.id, knownIds), isNotNull(eventGuestRsvps.confirmedAt)))
+    .orderBy(desc(eventGuestRsvps.confirmedAt))
+    .limit(1);
+  return row ?? null;
 }
 
 // a fresh code for an RSVP that's waiting on one. The link it was asked from

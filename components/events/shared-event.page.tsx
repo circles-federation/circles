@@ -12,8 +12,9 @@ interface SharedEventPageProps {
   event: SharedEvent;
   // this browser's confirmed RSVP, if it has one
   guest: GuestAnswered | null;
-  // a signed-in member who can't see this event as one, to prefill the RSVP
-  viewer?: { name: string; email: string } | null;
+  // who the RSVP's name and email start as: a signed-in member who can't see
+  // this event as one, or whoever this browser last confirmed
+  prefill?: { name: string; email: string } | null;
 }
 
 /* An event as someone without an account sees it, from a share link
@@ -25,7 +26,7 @@ interface SharedEventPageProps {
    columns). Everything here comes from SharedEvent, which carries no member
    ids: the people going are first names beside the same grey placeholder for
    everyone, and nothing in the list is a link. */
-export function SharedEventPage({ event: e, guest, viewer = null }: SharedEventPageProps) {
+export function SharedEventPage({ event: e, guest, prefill = null }: SharedEventPageProps) {
   const host = e.hostCircleName ?? e.hostName;
   const label = e.cancelled ? "Cancelled" : e.ended ? "Past event" : "Event";
 
@@ -88,7 +89,7 @@ export function SharedEventPage({ event: e, guest, viewer = null }: SharedEventP
             {/* a role is taken by a member, so an event with roles has no guest RSVP */}
             {!e.cancelled && !e.ended && !e.hasRoles && (
               <div className="order-1">
-                <GuestRsvp token={e.token} guest={guest} viewer={viewer} readers={e.hostCircleName ? `members of ${e.hostCircleName}` : e.hostName} />
+                <GuestRsvp token={e.token} guest={guest} prefill={prefill} readers={e.hostCircleName ? `members of ${e.hostCircleName}` : e.hostName} />
               </div>
             )}
             <section className="order-4">

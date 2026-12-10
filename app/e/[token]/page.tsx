@@ -6,7 +6,7 @@ import { SharedEventPage } from "@/components/events/shared-event.page";
 import { getSharedEvent } from "@/lib/db/event-shares";
 import { getVisibleEvent } from "@/lib/db/events";
 import { getMemberById } from "@/lib/db/members";
-import { findGuestRsvp } from "@/lib/db/guest-rsvps";
+import { findGuestRsvp, rememberedGuest } from "@/lib/db/guest-rsvps";
 import { GUEST_COOKIE, guestIdsFrom } from "@/lib/guest-rsvp.util";
 import { meetingLink } from "@/lib/events.util";
 import { fmtEventWhen } from "@/lib/format.util";
@@ -62,5 +62,7 @@ export default async function Page({ params }: { params: Promise<{ token: string
   // with their own name and address filled in
   const me = memberId ? await getMemberById(memberId) : null;
   const viewer = me?.email ? { name: [me.name, me.lastName].filter(Boolean).join(" "), email: me.email } : null;
-  return <SharedEventPage event={event} guest={guest} viewer={viewer} />;
+  // otherwise what this browser last confirmed, which needs no new code
+  const prefill = viewer ?? (guest ? null : await rememberedGuest(guestIdsFrom((await cookies()).get(GUEST_COOKIE)?.value)));
+  return <SharedEventPage event={event} guest={guest} prefill={prefill} />;
 }

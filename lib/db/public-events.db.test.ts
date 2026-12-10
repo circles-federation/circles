@@ -3,7 +3,7 @@ import { addDays, localDay } from "@/lib/recurrence.util";
 import type { EventDetails, EventDraft } from "@/lib/events.util";
 import { cancelEvent, createEvent, getEvent, setRsvp, updateEventDetails } from "./events";
 import { getSharedEvent } from "./event-shares";
-import { confirmGuestRsvp, getGuestForStopPage, startGuestRsvp } from "./guest-rsvps";
+import { confirmGuestRsvp, confirmRememberedGuest, getGuestForStopPage, rememberedGuest, startGuestRsvp } from "./guest-rsvps";
 import { getPublicEvents } from "./public-events";
 import { addCircle, addMember, guestRsvpId, join, resetDb } from "./testing";
 
@@ -170,6 +170,30 @@ describe("a guest RSVPing to an open event", () => {
     await cancelEvent(1, e.id);
     expect(await getSharedEvent(e.id)).toBeNull();
     expect((await getGuestForStopPage(id))?.token).toBeNull();
+  });
+
+  it("lets a browser that confirmed an address RSVP to another event without a new code", async () => {
+    const first = await make({ title: "Block party" });
+    const second = await make({ title: "Cleanup" });
+    const started = await startGuestRsvp(first.id, "Ona Park", "ona@example.test");
+    const proof = await guestRsvpId(started.handle);
+    await confirmGuestRsvp(started.handle, started.code);
+    const going = { declined: false };
+
+    expect(await rememberedGuest([proof])).toEqual({ name: "Ona Park", email: "ona@example.test" });
+    // no proof, a proof of another address, or a member's address: a code is needed
+    expect(await confirmRememberedGuest(second.id, "Ona Park", "ona@example.test", going, [])).toBeNull();
+    expect(await confirmRememberedGuest(second.id, "Ona Park", "ona@example.test", going, ["not-an-id"])).toBeNull();
+    expect(await confirmRememberedGuest(second.id, "Sam", "sam@example.test", going, [proof])).toBeNull();
+    expect(await confirmRememberedGuest(second.id, "Cy", "m3@example.test", going, [proof])).toBeNull();
+    expect((await getEvent(second.id))?.guests ?? []).toEqual([]);
+
+    const id = await confirmRememberedGuest(second.id, "Ona Park", "ONA@example.test", going, [proof]);
+    expect(id).toBeTruthy();
+    expect((await getEvent(second.id))?.guests).toEqual(["Ona"]);
+    // asking again changes the answer rather than adding a second RSVP
+    await confirmRememberedGuest(second.id, "Ona Park", "ona@example.test", { declined: true }, [proof]);
+    expect((await getEvent(second.id))?.guests ?? []).toEqual([]);
   });
 
   it("stops at once when the event is taken off the public page; the guest stays on the list", async () => {

@@ -2,7 +2,7 @@
 
 import { cookies } from "next/headers";
 import { after } from "next/server";
-import { cancelGuestRsvp, confirmGuestRsvp, GUEST_CODE_MINUTES, GuestRsvpError, peekGuestRsvp, renewGuestCode, setGuestAnswer, startGuestRsvp, stopGuestEmails, type GuestAnswer } from "@/lib/db/guest-rsvps";
+import { cancelGuestRsvp, confirmGuestRsvp, confirmRememberedGuest, GUEST_CODE_MINUTES, GuestRsvpError, peekGuestRsvp, renewGuestCode, setGuestAnswer, startGuestRsvp, stopGuestEmails, type GuestAnswer } from "@/lib/db/guest-rsvps";
 import { getCurrentUserId } from "@/lib/session";
 import { takeAllowance } from "@/lib/code-allowance";
 import { sendEmail } from "@/lib/email";
@@ -50,12 +50,27 @@ function failure(err: unknown, what: string): Failure {
   return { ok: false, error: "Something went wrong — try again in a moment." };
 }
 
-export async function startGuestRsvpAction(token: string, name: string, email: string, answer: GuestAnswer): Promise<Result<{ handle: string; code?: string }>> {
+// this browser keeps the ids of the RSVPs it has confirmed, newest first
+async function remember(id: string): Promise<void> {
+  const jar = await cookies();
+  const ids = [id, ...guestIdsFrom(jar.get(GUEST_COOKIE)?.value).filter((x) => x !== id)].slice(0, 20);
+  jar.set(GUEST_COOKIE, ids.join(","), { httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production", maxAge: 60 * 60 * 24 * 365, path: "/" });
+}
+
+// `confirmed` is the RSVP's id when this browser had already confirmed the address, so no code is sent
+export async function startGuestRsvpAction(token: string, name: string, email: string, answer: GuestAnswer): Promise<Result<{ handle: string; code?: string; confirmed?: string }>> {
   try {
     // a mistyped form doesn't spend the allowance
     const problem = validateGuest(name, email);
     if (problem) return { ok: false, error: problem };
     await takeAllowance();
+    const known = guestIdsFrom((await cookies()).get(GUEST_COOKIE)?.value);
+    const confirmed = await confirmRememberedGuest(token, name, email, answer, known);
+    if (confirmed) {
+      await remember(confirmed);
+      after(() => deliverEventNotifications());
+      return { ok: true, handle: "", confirmed };
+    }
     const started = await startGuestRsvp(token, name, email, answer, await getCurrentUserId());
     const failed = await sendCode(token, started.handle, started);
     return failed ? { ok: false, error: failed } : { ok: true, handle: started.handle, ...devCode(started.code) };
@@ -87,9 +102,7 @@ export async function peekGuestRsvpAction(token: string, handle: string, code: s
 export async function confirmGuestRsvpAction(handle: string, code: string): Promise<Result<{ id: string }>> {
   try {
     const id = await confirmGuestRsvp(handle, code);
-    const jar = await cookies();
-    const ids = [id, ...guestIdsFrom(jar.get(GUEST_COOKIE)?.value).filter((x) => x !== id)].slice(0, 20);
-    jar.set(GUEST_COOKIE, ids.join(","), { httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production", maxAge: 60 * 60 * 24 * 365, path: "/" });
+    await remember(id);
     // their confirmation email is queued; send it once the response is out
     after(() => deliverEventNotifications());
     return { ok: true, id };
