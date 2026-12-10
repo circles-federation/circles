@@ -66,7 +66,7 @@ export function PublicEventsPage({ list, signedIn = false }: { list: PublicEvent
         {!signedIn && (
         <footer className="mt-12 border border-ink bg-paper p-6">
           <h2 className="font-sans text-2xl leading-tight font-extrabold tracking-heading">Have an event of your own?</h2>
-          <p className="mt-2 max-w-[30em] font-serif text-lg text-body">Join Circles to host events, RSVP in a tap and organize with your neighbors.</p>
+          <p className="mt-2 max-w-[30em] font-serif text-lg text-body">Join Circles to host events and RSVP in a tap.</p>
           <ButtonLink href={list.isCity ? "/join" : `/join?neighborhood=${encodeURIComponent(list.circleId)}`} size="default" className="mt-5 w-full py-4 text-sm min-[600px]:w-fit">
             Join Circles
           </ButtonLink>
