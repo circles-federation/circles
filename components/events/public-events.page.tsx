@@ -27,7 +27,7 @@ export function PublicEventsPage({ list }: { list: PublicEventList }) {
           Circles
         </Link>
         <header className="mt-8">
-          <Eyebrow>{list.isCity ? "Open to the public in the city" : "Open to the public in your neighborhood"}</Eyebrow>
+          <Eyebrow>Public events</Eyebrow>
           <h1 className="mt-4 font-sans text-title leading-[0.95] font-extrabold tracking-display wrap-anywhere">{list.circleName}</h1>
           <p className="mt-4 max-w-[34em] font-serif text-lg text-body">Events anyone can come to. RSVP as a guest, no account needed.</p>
         </header>
