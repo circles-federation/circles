@@ -249,6 +249,8 @@ export const eventSeries = pgTable(
     // signup slot definitions, copied (empty) onto each new date
     roles: jsonb("roles").$type<RoleDraft[]>().notNull().default(sql`'[]'::jsonb`),
     reminders: smallint("reminders").array().$type<ReminderHours[]>().notNull().default(sql`'{24}'::smallint[]`),
+    // open to the public, copied onto each new date (see events.is_public)
+    isPublic: boolean("is_public").notNull().default(false),
   },
   (t) => [check("event_series_frequency", sql`${t.frequency} in ('weekly', 'monthly')`)]
 );
@@ -310,12 +312,19 @@ export const events = pgTable(
     remindedHours: smallint("reminded_hours").array().$type<ReminderHours[]>().notNull().default(sql`'{}'::smallint[]`),
     // set on each date of a repeating event
     seriesId: text("series_id").references(() => eventSeries.id),
+    // open to the public: listed on its circle's public page (/open/[id]),
+    // which only a neighborhood or the city has, and open to guest RSVPs at
+    // /e/<its id>. Its organizer's choice, never a default; a circle-hosted
+    // event is consented to with it, so it can be turned off but not on later.
+    isPublic: boolean("is_public").notNull().default(false),
   },
   (t) => [
     index("events_series_id_idx").on(t.seriesId),
     // the notification poller's checks look at today's and tomorrow's events
     // every 15 seconds (enqueueReminders, checkUnfilledSlots)
     index("events_date_idx").on(t.date),
+    // a public page lists one circle's open events
+    index("events_public_idx").on(t.circleId, t.date).where(sql`${t.isPublic}`),
     // an event with no host circle is hosted by its organizer and is live
     // from the start; only a circle-hosted one can be awaiting approval
     // only a meeting or a circle-hosted event waits on its circle's consent;

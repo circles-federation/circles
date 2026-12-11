@@ -1,13 +1,13 @@
 import { createHash, randomInt, randomUUID, timingSafeEqual } from "node:crypto";
-import { and, count, eq, gt, inArray, isNotNull, isNull, lt, max, sql } from "drizzle-orm";
+import { and, count, desc, eq, gt, inArray, isNotNull, isNull, lt, max, sql } from "drizzle-orm";
 import { db, type Tx } from "./client";
 import { UserFacingError } from "./errors";
-import { getEvent } from "./events";
+import { eventForKey } from "./event-keys";
 import { enqueueGuestConfirmation } from "./guest-notifications";
-import { getMemberByEmail } from "./members";
+import { getVisibleEvent } from "./events";
+import { getMemberByEmail, getMemberById } from "./members";
 import { eventGuestRsvps, eventShareLinks, events, guestCodeRequests, guestNotifications } from "./schema";
 import { cleanDeclineMessage, hasEnded, validateDeclineMessage } from "@/lib/events.util";
-import { awaitingConsent, isMeeting } from "@/lib/governance.util";
 import { validateGuest, type GuestCodeProblem } from "@/lib/guest-rsvp.util";
 
 /* Someone without an account RSVPs to an event from its share link
@@ -38,13 +38,20 @@ const newCode = () => String(randomInt(0, 1_000_000)).padStart(6, "0");
 // the event a link opens, if it is still one a guest can say they're going to:
 // decided, not cancelled or over, and with plain RSVPs (a role is taken by a member)
 async function openEventFor(token: string) {
-  const [link] = await db.select().from(eventShareLinks).where(and(eq(eventShareLinks.token, token), isNull(eventShareLinks.revokedAt)));
-  const event = link ? await getEvent(link.eventId) : null;
-  if (!link || !event || isMeeting(event) || awaitingConsent(event)) throw new GuestRsvpError("That link doesn't lead to an event any more.");
+  const opened = await eventForKey(token);
+  if (!opened) throw new GuestRsvpError("That link doesn't lead to an event any more.");
+  const { event, sharerId } = opened;
   if (event.cancelled) throw new GuestRsvpError("This event has been cancelled.");
   if (hasEnded(event)) throw new GuestRsvpError("This event is over.");
   if ((event.roles ?? []).length > 0) throw new GuestRsvpError("This event has roles to sign up for, which needs a Circles account.");
-  return { event, invitedBy: link.memberId };
+  return { event, invitedBy: sharerId };
+}
+
+// a code is good for half an hour, and in that time the event can be
+// cancelled, taken off the public page, or the link to it stopped
+async function assertStillOpen(eventId: string, invitedBy: number | null): Promise<void> {
+  const [link] = invitedBy === null ? [] : await db.select({ token: eventShareLinks.token }).from(eventShareLinks).where(and(eq(eventShareLinks.eventId, eventId), eq(eventShareLinks.memberId, invitedBy), isNull(eventShareLinks.revokedAt)));
+  await openEventFor(link?.token ?? eventId);
 }
 
 function cooldownError(lastSent: Date | null): string | null {
@@ -79,14 +86,17 @@ async function settleAnswer(tx: Tx, id: string, declined: boolean): Promise<void
    is sent one too (it's how they get back to their RSVP), but keeps the name it
    was confirmed with. Anyone can ask for one with anyone's address, so what
    comes back must never be the RSVP's id. */
-export async function startGuestRsvp(token: string, name: string, email: string, answer: GuestAnswer = GOING): Promise<{ handle: string; code: string; email: string; eventTitle: string; declined: boolean }> {
+export async function startGuestRsvp(token: string, name: string, email: string, answer: GuestAnswer = GOING, signedInMemberId: number | null = null): Promise<{ handle: string; code: string; email: string; eventTitle: string; declined: boolean }> {
   const problem = validateGuest(name, email);
   if (problem) throw new GuestRsvpError(problem);
   const { declined, message } = cleanAnswer(answer);
   const address = email.trim();
   const { event, invitedBy } = await openEventFor(token);
-  // the address of a member is theirs to RSVP with by signing in
-  if (await getMemberByEmail(address)) throw new GuestRsvpError("That email belongs to a Circles member. Sign in to RSVP.");
+  // the address of a member is theirs to RSVP with by signing in, unless they
+  // are signed in and can't see this event (so can't RSVP as a member)
+  const me = signedInMemberId ? await getMemberById(signedInMemberId) : null;
+  const ownAddress = !!me?.email && me.email.trim().toLowerCase() === address.toLowerCase() && !(await getVisibleEvent(me.id, event.id));
+  if (!ownAddress && (await getMemberByEmail(address))) throw new GuestRsvpError("That email belongs to a Circles member. Sign in to RSVP.");
 
   const [sent] = await db.select({ lastSent: max(eventGuestRsvps.codeSentAt) }).from(eventGuestRsvps).where(sql`lower(${eventGuestRsvps.email}) = lower(${address})`);
   const wait = cooldownError(sent?.lastSent ?? null);
@@ -102,17 +112,76 @@ export async function startGuestRsvp(token: string, name: string, email: string,
   const handle = randomUUID();
   const code_ = { codeHandle: handle, codeHash: hashCode(code), codeExpiresAt: new Date(Date.now() + GUEST_CODE_MINUTES * 60_000), codeAttempts: 0, codeSentAt: new Date(), pendingDeclined: declined, pendingMessage: message };
   const [existing] = await db
-    .select({ id: eventGuestRsvps.id })
+    .select({ id: eventGuestRsvps.id, confirmedAt: eventGuestRsvps.confirmedAt })
     .from(eventGuestRsvps)
     .where(and(eq(eventGuestRsvps.eventId, event.id), sql`lower(${eventGuestRsvps.email}) = lower(${address})`));
   const [row] = existing
-    ? await db.update(eventGuestRsvps).set(code_).where(eq(eventGuestRsvps.id, existing.id)).returning({ id: eventGuestRsvps.id })
+    ? await db
+        .update(eventGuestRsvps)
+        .set({ ...code_, ...(existing.confirmedAt === null ? { name: name.trim(), invitedBy } : {}) })
+        .where(eq(eventGuestRsvps.id, existing.id))
+        .returning({ id: eventGuestRsvps.id })
     : await db
         .insert(eventGuestRsvps)
         .values({ id: randomUUID(), eventId: event.id, invitedBy, name: name.trim(), email: address, ...code_ })
         .returning({ id: eventGuestRsvps.id });
   if (!row) throw new GuestRsvpError("Something went wrong — try again in a moment.");
   return { handle, code, email: address, eventTitle: event.title, declined };
+}
+
+/* A browser that already confirmed this address, for any event, needn't prove
+   it again: `knownIds` are the RSVPs it holds signed proof of (lib/guest-proof),
+   so one with this address shows the address was confirmed here. The new
+   RSVP's id is what's returned, and null when there's no such proof (the
+   caller then sends a code as usual), so this never makes an RSVP for an
+   address the browser hasn't confirmed. */
+export async function confirmRememberedGuest(token: string, name: string, email: string, answer: GuestAnswer, knownIds: string[]): Promise<string | null> {
+  if (knownIds.length === 0) return null;
+  const problem = validateGuest(name, email);
+  if (problem) throw new GuestRsvpError(problem);
+  const { declined, message } = cleanAnswer(answer);
+  const address = email.trim();
+  const [proof] = await db
+    .select({ id: eventGuestRsvps.id })
+    .from(eventGuestRsvps)
+    .where(and(inArray(eventGuestRsvps.id, knownIds), isNotNull(eventGuestRsvps.confirmedAt), sql`lower(${eventGuestRsvps.email}) = lower(${address})`))
+    .limit(1);
+  if (!proof) return null;
+  const { event, invitedBy } = await openEventFor(token);
+  // an address that has since become a member's is theirs to RSVP with by signing in
+  if (await getMemberByEmail(address)) return null;
+  return db.transaction(async (tx) => {
+    const [existing] = await tx
+      .select()
+      .from(eventGuestRsvps)
+      .where(and(eq(eventGuestRsvps.eventId, event.id), sql`lower(${eventGuestRsvps.email}) = lower(${address})`))
+      .for("update");
+    const settled = { confirmedAt: existing?.confirmedAt ?? new Date(), codeHash: null, codeHandle: null, codeExpiresAt: null, declined, message, pendingDeclined: null, pendingMessage: null };
+    let id = existing?.id;
+    // one still unconfirmed may have been started by anyone, so it takes this
+    // request's name and inviter, not theirs
+    const mine = existing && existing.confirmedAt === null ? { name: name.trim(), invitedBy } : {};
+    if (id) await tx.update(eventGuestRsvps).set({ ...settled, ...mine }).where(eq(eventGuestRsvps.id, id));
+    else {
+      id = randomUUID();
+      // no code was sent, so it mustn't count towards the limits on sending them
+      await tx.insert(eventGuestRsvps).values({ id, eventId: event.id, invitedBy, name: name.trim(), email: address, codeSentAt: new Date(0), ...settled });
+    }
+    await settleAnswer(tx, id, declined);
+    return id;
+  });
+}
+
+// the name and address this browser last confirmed, to start the next RSVP with
+export async function rememberedGuest(knownIds: string[]): Promise<{ name: string; email: string } | null> {
+  if (knownIds.length === 0) return null;
+  const [row] = await db
+    .select({ name: eventGuestRsvps.name, email: eventGuestRsvps.email })
+    .from(eventGuestRsvps)
+    .where(and(inArray(eventGuestRsvps.id, knownIds), isNotNull(eventGuestRsvps.confirmedAt)))
+    .orderBy(desc(eventGuestRsvps.confirmedAt))
+    .limit(1);
+  return row ?? null;
 }
 
 // a fresh code for an RSVP that's waiting on one. The link it was asked from
@@ -173,6 +242,7 @@ export async function confirmGuestRsvp(handle: string, code: string): Promise<st
   const confirmed = await db.transaction(async (tx) => {
     const row = await checkCode(tx, handle, code);
     if (!row) return null;
+    await assertStillOpen(row.eventId, row.invitedBy);
     const { declined, message } = waitingAnswer(row);
     await tx
       .update(eventGuestRsvps)
@@ -270,12 +340,13 @@ export async function takeCodeAllowance(ipHash: string, perHour = CODES_PER_IP_P
 // what the stop-emails page names: the event, and whether they've already stopped
 export async function getGuestForStopPage(id: string): Promise<{ title: string; token: string | null; stopped: boolean } | null> {
   const [row] = await db
-    .select({ title: events.title, emailsOffAt: eventGuestRsvps.emailsOffAt, token: eventShareLinks.token })
+    .select({ title: events.title, emailsOffAt: eventGuestRsvps.emailsOffAt, token: eventShareLinks.token, eventId: events.id, isPublic: events.isPublic, cancelledAt: events.cancelledAt })
     .from(eventGuestRsvps)
     .innerJoin(events, eq(events.id, eventGuestRsvps.eventId))
     .leftJoin(eventShareLinks, and(eq(eventShareLinks.eventId, events.id), eq(eventShareLinks.memberId, eventGuestRsvps.invitedBy), isNull(eventShareLinks.revokedAt)))
     .where(and(eq(eventGuestRsvps.id, id), isNotNull(eventGuestRsvps.confirmedAt)));
-  return row ? { title: row.title, token: row.token, stopped: row.emailsOffAt !== null } : null;
+  // an open event's own address is the way back to it
+  return row ? { title: row.title, token: row.token ?? (row.isPublic && !row.cancelledAt ? row.eventId : null), stopped: row.emailsOffAt !== null } : null;
 }
 
 // an email's link: no more emails about this event, and none still waiting

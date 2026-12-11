@@ -5,8 +5,10 @@ import { notFound, redirect } from "next/navigation";
 import { SharedEventPage } from "@/components/events/shared-event.page";
 import { getSharedEvent } from "@/lib/db/event-shares";
 import { getVisibleEvent } from "@/lib/db/events";
-import { findGuestRsvp } from "@/lib/db/guest-rsvps";
+import { getMemberById } from "@/lib/db/members";
+import { findGuestRsvp, rememberedGuest } from "@/lib/db/guest-rsvps";
 import { GUEST_COOKIE, guestIdsFrom } from "@/lib/guest-rsvp.util";
+import { GUEST_PROOF_COOKIE, provenGuestIds } from "@/lib/guest-proof";
 import { meetingLink } from "@/lib/events.util";
 import { fmtEventWhen } from "@/lib/format.util";
 import { getCurrentUserId } from "@/lib/session";
@@ -20,7 +22,9 @@ const appUrl = (process.env.BETTER_AUTH_URL ?? "http://localhost:3000").replace(
    is pasted into a message), so the person it's sent to knows what to expect
    before opening it: the event, when, where, and who invited them. The preview
    image is opengraph-image.tsx. The link is the secret, so the page stays out
-   of search results, and doesn't pass itself on to sites it links to. */
+   of search results, and doesn't pass itself on to sites it links to. An event
+   open to the public is reached the same way, by its own id, and stays out of
+   search results too. */
 export async function generateMetadata({ params }: { params: Promise<{ token: string }> }): Promise<Metadata> {
   const { token } = await params;
   const event = await loadEvent(token);
@@ -32,7 +36,7 @@ export async function generateMetadata({ params }: { params: Promise<{ token: st
     ? "This event has been cancelled."
     : event.ended
       ? "This event has ended."
-      : `${event.sharedBy} invited you · ${fmtEventWhen(event)} · ${place}`;
+      : `${event.sharedBy ? `${event.sharedBy} invited you` : "Open to the public"} · ${fmtEventWhen(event)} · ${place}`;
   return {
     ...base,
     title,
@@ -55,5 +59,11 @@ export default async function Page({ params }: { params: Promise<{ token: string
   if (memberId && (await getVisibleEvent(memberId, event.eventId))) redirect(`/events/${event.eventId}`);
 
   const guest = await findGuestRsvp(guestIdsFrom((await cookies()).get(GUEST_COOKIE)?.value), event.eventId);
-  return <SharedEventPage event={event} guest={guest} />;
+  // signed in but not someone this event is shown to: they RSVP as a guest,
+  // with their own name and address filled in
+  const me = memberId ? await getMemberById(memberId) : null;
+  const viewer = me?.email ? { name: [me.name, me.lastName].filter(Boolean).join(" "), email: me.email } : null;
+  // otherwise what this browser last confirmed, which needs no new code
+  const prefill = viewer ?? (guest ? null : await rememberedGuest(provenGuestIds((await cookies()).get(GUEST_PROOF_COOKIE)?.value)));
+  return <SharedEventPage event={event} guest={guest} prefill={prefill} signedIn={!!memberId} />;
 }

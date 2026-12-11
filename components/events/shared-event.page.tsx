@@ -1,4 +1,5 @@
-import { XCircleIcon, CheckCircleIcon } from "@heroicons/react/24/outline";
+import Link from "next/link";
+import { ArrowLeftIcon, XCircleIcon, CheckCircleIcon } from "@heroicons/react/24/outline";
 import clsx from "clsx";
 import { EventFacts } from "./event-facts";
 import { EventHeader } from "./event-header";
@@ -11,6 +12,10 @@ interface SharedEventPageProps {
   event: SharedEvent;
   // this browser's confirmed RSVP, if it has one
   guest: GuestAnswered | null;
+  // who the RSVP's name and email start as: a signed-in member who can't see
+  // this event as one, or whoever this browser last confirmed
+  prefill?: { name: string; email: string } | null;
+  signedIn?: boolean;
 }
 
 /* An event as someone without an account sees it, from a share link
@@ -22,7 +27,7 @@ interface SharedEventPageProps {
    columns). Everything here comes from SharedEvent, which carries no member
    ids: the people going are first names beside the same grey placeholder for
    everyone, and nothing in the list is a link. */
-export function SharedEventPage({ event: e, guest }: SharedEventPageProps) {
+export function SharedEventPage({ event: e, guest, prefill = null, signedIn = false }: SharedEventPageProps) {
   const host = e.hostCircleName ?? e.hostName;
   const label = e.cancelled ? "Cancelled" : e.ended ? "Past event" : "Event";
 
@@ -31,7 +36,16 @@ export function SharedEventPage({ event: e, guest }: SharedEventPageProps) {
       <MastheadGlow tall />
       <div className="mx-auto w-full max-w-170 min-[960px]:max-w-270">
         <p className="font-sans text-sm font-extrabold tracking-heading">Circles</p>
-        <p className="mt-6 font-serif text-lg text-body">{e.sharedBy} invited you to</p>
+        {e.openCircleId && e.circleName && (
+          <Link
+            href={`/open/${encodeURIComponent(e.openCircleId)}`}
+            className="ink-press mt-6 flex min-h-14 w-full items-center gap-3 border border-ink bg-paper px-4 py-3 font-sans text-lg font-bold text-ink no-underline min-[600px]:w-fit"
+          >
+            <ArrowLeftIcon className="size-5 shrink-0" strokeWidth={2.5} aria-hidden />
+            <span className="wrap-anywhere">All events in {e.circleName}</span>
+          </Link>
+        )}
+        <p className="mt-6 font-serif text-lg text-body">{e.sharedBy ? `${e.sharedBy} invited you to` : "Open to the public"}</p>
 
         <div className="mt-3">
           <EventHeader
@@ -76,7 +90,7 @@ export function SharedEventPage({ event: e, guest }: SharedEventPageProps) {
             {/* a role is taken by a member, so an event with roles has no guest RSVP */}
             {!e.cancelled && !e.ended && !e.hasRoles && (
               <div className="order-1">
-                <GuestRsvp token={e.token} guest={guest} readers={e.hostCircleName ? `members of ${e.hostCircleName}` : e.hostName} />
+                <GuestRsvp token={e.token} guest={guest} prefill={prefill} signedIn={signedIn} readers={e.hostCircleName ? `members of ${e.hostCircleName}` : e.hostName} />
               </div>
             )}
             <section className="order-4">

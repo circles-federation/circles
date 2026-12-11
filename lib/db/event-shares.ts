@@ -2,7 +2,8 @@ import { randomBytes } from "node:crypto";
 import { and, count, eq, inArray, isNull, sql } from "drizzle-orm";
 import { db } from "./client";
 import { UserFacingError } from "./errors";
-import { getEvent, getVisibleEvent, memberManagesEvent } from "./events";
+import { eventForKey } from "./event-keys";
+import { getVisibleEvent, memberManagesEvent } from "./events";
 import { confirmedGuestNames } from "./guest-rsvps";
 import { circles, eventShareLinks, members } from "./schema";
 import { hasEnded } from "@/lib/events.util";
@@ -53,16 +54,15 @@ export async function getOrCreateShareToken(memberId: number, eventId: string): 
 // what a stranger holding the link may see, or null for a token that isn't
 // one, or whose event is no longer one to share
 export async function getSharedEvent(token: string): Promise<SharedEvent | null> {
-  const [link] = await db.select().from(eventShareLinks).where(and(eq(eventShareLinks.token, token), isNull(eventShareLinks.revokedAt)));
-  if (!link) return null;
-  const event = await getEvent(link.eventId);
-  if (!event || isMeeting(event) || awaitingConsent(event)) return null;
+  const opened = await eventForKey(token);
+  if (!opened) return null;
+  const { event, sharerId } = opened;
 
   const circleIds = [event.circleId, ...(event.hostCircleId ? [event.hostCircleId] : [])];
   const circleRows = await db.select({ id: circles.id, name: circles.name }).from(circles).where(inArray(circles.id, circleIds));
   const nameOf = (id: string | undefined) => circleRows.find((r) => r.id === id)?.name ?? null;
 
-  const memberIds = [...new Set([link.memberId, event.organizerId, ...event.rsvps])];
+  const memberIds = [...new Set([...(sharerId !== null ? [sharerId] : []), event.organizerId, ...event.rsvps])];
   const names = new Map((await db.select({ id: members.id, name: members.name }).from(members).where(inArray(members.id, memberIds))).map((m) => [m.id, m.name]));
 
   return {
@@ -79,7 +79,8 @@ export async function getSharedEvent(token: string): Promise<SharedEvent | null>
     circleName: nameOf(event.circleId),
     hostCircleName: nameOf(event.hostCircleId),
     hostName: names.get(event.organizerId) ?? "A neighbor",
-    sharedBy: names.get(link.memberId) ?? "A neighbor",
+    sharedBy: sharerId !== null ? (names.get(sharerId) ?? "A neighbor") : null,
+    openCircleId: event.public ? event.circleId : null,
     going: [...event.rsvps.flatMap((id) => names.get(id) ?? []), ...(await confirmedGuestNames(event.id))],
     eventId: event.id,
   };

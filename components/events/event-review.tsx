@@ -18,6 +18,8 @@ export interface EventReviewProps {
   agenda: { category: AgendaCategory; title: string; details?: string }[];
   roles: string[];
   reminders: string;
+  // the circle whose public events page lists it, if it's open to the public
+  openTo?: string | null;
   // who sees it, and who it's from
   shownTo: string | null;
   host: Profile | { name: string };
@@ -80,6 +82,13 @@ export function EventReview(p: EventReviewProps) {
           <div>
             <Eyebrow className="text-soft">Shown to</Eyebrow>
             <div className="mt-1 font-sans text-sm font-bold">{p.shownTo}</div>
+          </div>
+        )}
+        {p.openTo && (
+          <div>
+            <Eyebrow className="text-soft">Open to the public</Eyebrow>
+            <div className="mt-1 font-sans text-sm font-bold">Listed on {p.openTo}&apos;s public events page</div>
+            <div className="font-serif text-sm text-soft">Anyone can RSVP as a guest.</div>
           </div>
         )}
         <div>

@@ -2,7 +2,7 @@ import { cookies } from "next/headers";
 import { ApplyPage } from "@/components/welcome/apply.page";
 import { getNeighborhoodsForApplying } from "@/lib/db/applications";
 import { getVerifiedGuest } from "@/lib/db/guest-rsvps";
-import { GUEST_COOKIE, guestIdsFrom } from "@/lib/guest-rsvp.util";
+import { GUEST_PROOF_COOKIE, provenGuestIds } from "@/lib/guest-proof";
 
 // the neighborhoods are read per request, so a new one is offered at once
 export const dynamic = "force-dynamic";
@@ -18,7 +18,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ g
   const { guest: guestId, neighborhood } = await searchParams;
   const neighborhoods = await getNeighborhoodsForApplying();
   const chosen = neighborhoods.find((n) => n.id === neighborhood && n.type === "neighborhood");
-  const guest = guestId ? await getVerifiedGuest(guestIdsFrom((await cookies()).get(GUEST_COOKIE)?.value), guestId) : null;
+  const guest = guestId ? await getVerifiedGuest(provenGuestIds((await cookies()).get(GUEST_PROOF_COOKIE)?.value), guestId) : null;
   const [firstName = "", ...rest] = guest ? guest.name.trim().split(/\s+/) : [];
   return (
     <ApplyPage

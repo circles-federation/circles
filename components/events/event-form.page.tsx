@@ -11,7 +11,7 @@ import { BLANK_SLOT, SlotsEditor, type SlotDraft } from "./slots-editor";
 import { useBackHandler } from "@/components/providers/back-handler-provider";
 import { useTopBarAction } from "@/components/providers/top-bar-action-provider";
 import { Avatar, Button, ConfirmModal, Eyebrow, Input, Label, MenuRow, PageContainer, FederationExplorerField, Select, useFederationExplorer, TextArea } from "@/components/shared";
-import { audienceLabel, circleCanHoldMeetings, circlesForAudience, circlesForMember, indexCircles, isCircleMember, memberCirclesWithPaths, hostCanShowTo, circleIsPrivate, isRootCircle, isWithinCircle } from "@/lib/circles.util";
+import { audienceLabel, circleCanHoldMeetings, circleCanListEvents, circlesForAudience, circlesForMember, indexCircles, isCircleMember, memberCirclesWithPaths, hostCanShowTo, circleIsPrivate, isRootCircle, isWithinCircle } from "@/lib/circles.util";
 import { circlesWithoutDelegate } from "@/lib/federation.util";
 import { approvingRole } from "@/lib/circle-roles.util";
 import { DEFAULT_REMINDERS, attendeeIds, defaultReminders, defaultEventTimes, endAfterStartMoves, reminderDraft, reminderHours, reminderStillToCome, remindersSummary, validateEventDraft, type EventDetails, type EventDraft, type ReminderDraft, type RoleDraft, type SeriesScope } from "@/lib/events.util";
@@ -134,6 +134,7 @@ export function EventFormPage(props: EventFormPageProps) {
           : [BLANK_AGENDA_ITEM],
         slots: (event.roles ?? []).map((r): SlotDraft => ({ label: r.label, description: r.description || "", min: String(r.min), max: r.max != null ? String(r.max) : "" })),
         reminders: (event.reminders ?? DEFAULT_REMINDERS).map(reminderDraft),
+        isPublic: !!event.public,
       }
     : {
         type: (startsAsMeeting ? "meeting" : "ordinary") as EventKindKey,
@@ -148,6 +149,7 @@ export function EventFormPage(props: EventFormPageProps) {
         agenda: [BLANK_AGENDA_ITEM],
         slots: [] as SlotDraft[],
         reminders: DEFAULT_REMINDERS.map(reminderDraft),
+        isPublic: false,
       };
 
   const [type, setType] = useState<EventKindKey>(initialValues.type);
@@ -169,6 +171,7 @@ export function EventFormPage(props: EventFormPageProps) {
   const [until, setUntil] = useState("");
   // when the people going are reminded of it
   const [reminders, setReminders] = useState<ReminderDraft[]>(initialValues.reminders);
+  const [isPublic, setIsPublic] = useState(initialValues.isPublic);
   // a new event's reminders follow its date and time (defaultReminders) until
   // they're changed by hand; an edited event's are its own from the start
   const [remindersSet, setRemindersSet] = useState(mode === "edit");
@@ -231,6 +234,14 @@ export function EventFormPage(props: EventFormPageProps) {
     ? (byId[initialValues.circleId] ? [byId[initialValues.circleId]!] : [])
     : postable.filter((c) => !gov || holdsMeetings(c));
   const circle = byId[circleId];
+  // open to the public: only an event shown to a neighborhood or the city. One
+  // a circle hosts was consented to as proposed, so it can be taken off the
+  // public page but not put on it afterwards.
+  const canOpen = !gov && !!circle && circleCanListEvents(circle);
+  const lockedClosed = mode === "edit" && !!event?.hostCircleId && !initialValues.isPublic;
+  // a guest can't take a role, so an event with roles can't be open
+  const hasRoles = slots.some((x) => x.label.trim());
+  const opened = isPublic && canOpen && !lockedClosed && !hasRoles;
   // a circle can only host if it has members of its own — the city's roster is
   // implicit, so it isn't offered — and only an event shown to itself or to a
   // circle it's part of, so the options follow the Circle chosen above
@@ -290,6 +301,7 @@ export function EventFormPage(props: EventFormPageProps) {
     JSON.stringify(slots) !== JSON.stringify(initialValues.slots) ||
     (remindersSet && !sameReminders(reminders, initialValues.reminders)) ||
     (gov && JSON.stringify(agenda) !== JSON.stringify(initialValues.agenda)) ||
+    opened !== initialValues.isPublic ||
     repeat !== "" ||
     until !== "";
 
@@ -321,7 +333,6 @@ export function EventFormPage(props: EventFormPageProps) {
     }
   }
 
-  const hasRoles = slots.some((x) => x.label.trim());
   function openView(next: "slots" | "agenda" | "reminders") {
     setViewStart({ slots, agenda, reminders: chosen, remindersSet });
     // a blank one to type into, if there's none yet
@@ -391,6 +402,7 @@ export function EventFormPage(props: EventFormPageProps) {
         : {}),
       roles,
       reminders: kept,
+      public: opened,
     };
     return {
       details,
@@ -526,7 +538,7 @@ export function EventFormPage(props: EventFormPageProps) {
       : approverRole && meetingCircle
         ? `As ${meetingCircle.name}'s ${approverRole}, you schedule this directly, without asking for consent. ${meetingCircle.type === "neighborhood" ? "Residents" : "Members"} are told and can RSVP.`
         : circle
-          ? `It's created right away. ${isRootCircle(circle) ? "Everyone in the city" : audienceLabel(circle).replace(/^./, (c) => c.toUpperCase())} can see it and RSVP.`
+          ? `It's created right away. ${isRootCircle(circle) ? "Everyone in the city" : audienceLabel(circle).replace(/^./, (c) => c.toUpperCase())} can see it and RSVP.${opened ? " It's also open to the public: anyone can see it and RSVP as a guest." : ""}`
           : "It's created right away.";
     return (
       <PageContainer size="compact">
@@ -542,6 +554,7 @@ export function EventFormPage(props: EventFormPageProps) {
           agenda={details.agenda ?? []}
           roles={roleNames}
           reminders={remindersSummary(kept)}
+          openTo={opened && circle ? circle.name : null}
           shownTo={circle ? circle.name : null}
           host={hostCircle ?? profile}
           hostedByLabel={gov ? (approverRole ? "Scheduled by" : "Proposed by") : "Hosted by"}
@@ -810,6 +823,21 @@ export function EventFormPage(props: EventFormPageProps) {
                         : `This is a proposal to ${hostCircle.name}. It's scheduled once its members consent, or after 3 days if no one objects; until then only they can see it, ${hasRoles ? "and its roles can be taken once it's scheduled" : "and you and everyone who consents are marked as going"}. Once it's scheduled it opens to ${circleIsPrivate(hostCircle) ? "the group" : audienceLabel(circle)}, and any member of ${hostCircle.name} can edit or cancel it.`}
                     </p>
                   )}
+                </div>
+              )}
+              {canOpen && circle && (
+                <div>
+                  <label className="flex min-h-11 cursor-pointer items-center gap-3 font-sans text-sm font-bold">
+                    <input type="checkbox" checked={opened} disabled={lockedClosed || hasRoles} onChange={(ev) => setIsPublic(ev.target.checked)} className="size-5 shrink-0 cursor-pointer accent-ink disabled:cursor-not-allowed" />
+                    Open to the public
+                  </label>
+                  <p className="mt-1.5 font-serif text-sm leading-[1.45] text-soft">
+                    {hasRoles
+                      ? "Not for events with roles."
+                      : lockedClosed
+                      ? `${hostCircle?.name ?? "The host circle"}'s members consented to this as it was proposed, so it can't be opened to the public now.`
+                      : `Listed on ${circle.name}'s public events page. Anyone can RSVP as a guest.`}
+                  </p>
                 </div>
               )}
             </section>
