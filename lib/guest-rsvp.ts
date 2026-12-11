@@ -5,6 +5,7 @@ import { after } from "next/server";
 import { cancelGuestRsvp, confirmGuestRsvp, confirmRememberedGuest, GUEST_CODE_MINUTES, GuestRsvpError, peekGuestRsvp, renewGuestCode, setGuestAnswer, startGuestRsvp, stopGuestEmails, type GuestAnswer } from "@/lib/db/guest-rsvps";
 import { getCurrentUserId } from "@/lib/session";
 import { takeAllowance } from "@/lib/code-allowance";
+import { GUEST_PROOF_COOKIE, guestProof, provenGuestIds } from "@/lib/guest-proof";
 import { sendEmail } from "@/lib/email";
 import { guestRsvpCodeEmail } from "@/lib/email/templates.util";
 import { GUEST_COOKIE, guestConfirmHash, guestIdsFrom, validateGuest, type GuestCodeProblem } from "@/lib/guest-rsvp.util";
@@ -50,11 +51,17 @@ function failure(err: unknown, what: string): Failure {
   return { ok: false, error: "Something went wrong — try again in a moment." };
 }
 
-// this browser keeps the ids of the RSVPs it has confirmed, newest first
+// this browser keeps the ids of the RSVPs it has confirmed, newest first, and
+// the signed proof of each, which is what lets its next RSVP skip the code
 async function remember(id: string): Promise<void> {
   const jar = await cookies();
+  const options = { httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production", maxAge: 60 * 60 * 24 * 365, path: "/" } as const;
   const ids = [id, ...guestIdsFrom(jar.get(GUEST_COOKIE)?.value).filter((x) => x !== id)].slice(0, 20);
-  jar.set(GUEST_COOKIE, ids.join(","), { httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production", maxAge: 60 * 60 * 24 * 365, path: "/" });
+  jar.set(GUEST_COOKIE, ids.join(","), options);
+  const proof = guestProof(id);
+  if (!proof) return;
+  const others = (jar.get(GUEST_PROOF_COOKIE)?.value ?? "").split(",").filter((x) => x && !x.startsWith(`${id}.`));
+  jar.set(GUEST_PROOF_COOKIE, [proof, ...others].slice(0, 20).join(","), options);
 }
 
 // `confirmed` is the RSVP's id when this browser had already confirmed the address, so no code is sent
@@ -63,14 +70,15 @@ export async function startGuestRsvpAction(token: string, name: string, email: s
     // a mistyped form doesn't spend the allowance
     const problem = validateGuest(name, email);
     if (problem) return { ok: false, error: problem };
-    await takeAllowance();
-    const known = guestIdsFrom((await cookies()).get(GUEST_COOKIE)?.value);
-    const confirmed = await confirmRememberedGuest(token, name, email, answer, known);
+    // before the allowance, which is for emailing codes, and this sends none
+    const proven = provenGuestIds((await cookies()).get(GUEST_PROOF_COOKIE)?.value);
+    const confirmed = await confirmRememberedGuest(token, name, email, answer, proven);
     if (confirmed) {
       await remember(confirmed);
       after(() => deliverEventNotifications());
       return { ok: true, handle: "", confirmed };
     }
+    await takeAllowance();
     const started = await startGuestRsvp(token, name, email, answer, await getCurrentUserId());
     const failed = await sendCode(token, started.handle, started);
     return failed ? { ok: false, error: failed } : { ok: true, handle: started.handle, ...devCode(started.code) };

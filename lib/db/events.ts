@@ -690,7 +690,7 @@ export async function updateEventDetails(memberId: number, id: string, details: 
   // what happened is a record now, as it is for cancelling (see cancelEvent)
   if (isPastEvent(row)) throw new EventError("This event has already happened, so it can't be edited.");
   const kind = row.kind ?? "ordinary";
-  const problem = validateEventDraft({ ...details, kind, circleId: row.circleId, ...(row.hostCircleId ? { hostCircleId: row.hostCircleId } : {}) });
+  const problem = validateEventDraft({ ...details, public: details.public ?? row.isPublic, kind, circleId: row.circleId, ...(row.hostCircleId ? { hostCircleId: row.hostCircleId } : {}) });
   if (problem) throw new EventError(problem);
   const seriesId = row.seriesId;
   // a circle-hosted event was consented to as it was proposed, so it may be
@@ -710,6 +710,9 @@ export async function updateEventDetails(memberId: number, id: string, details: 
     description: kind === "meeting" ? "" : details.description.trim(),
     reminders: normalizeReminders(details.reminders) ?? DEFAULT_REMINDERS,
   };
+  // "this and later" mustn't reopen a hosted event's date, or the template,
+  // that has since been taken off the public page
+  const publicFor = (wasPublic: boolean) => (row.hostCircleId !== null ? isPublic && wasPublic : isPublic);
   const targets = await db.transaction(async (tx) => {
     // the event before its series, the order approval locks them in
     await tx.select({ id: events.id }).from(events).where(eq(events.id, id)).for("update");
@@ -721,7 +724,7 @@ export async function updateEventDetails(memberId: number, id: string, details: 
       if (pending && series.until !== null && details.date >= series.until) throw new EventError("The first date has to be before the last one.");
       await tx
         .update(eventSeries)
-        .set({ ...fields, roles: details.roles, ...(pending ? { startsOn: details.date, generatedThrough: details.date } : {}) })
+        .set({ ...fields, isPublic: publicFor(series.isPublic), roles: details.roles, ...(pending ? { startsOn: details.date, generatedThrough: details.date } : {}) })
         .where(eq(eventSeries.id, series.id));
       if (!pending) {
         const later = await tx
@@ -764,6 +767,7 @@ export async function updateEventDetails(memberId: number, id: string, details: 
         .update(events)
         .set({
           ...fields,
+          isPublic: publicFor(!!before?.public),
           ...(target === id ? { date: details.date } : {}),
           // and the short-slot check starts over for the new time: warned
           // afresh, and not cancelled automatically if it's now within the hour

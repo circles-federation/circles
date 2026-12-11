@@ -41,7 +41,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
   // a member has these and more in the app, unless it's another neighborhood's
   const memberId = await getCurrentUserId();
   if (memberId && (list.isCity || isCircleMember((await getCircleById(list.circleId)) ?? undefined, memberId))) {
-    redirect(list.isCity ? "/events" : `/circles/${list.circleId}/events`);
+    redirect(list.isCity ? "/events" : `/circles/${list.circleId}`);
   }
   return <PublicEventsPage list={list} signedIn={!!memberId} />;
 }

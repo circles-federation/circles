@@ -2,7 +2,7 @@
 
 import { cookies } from "next/headers";
 import { getVerifiedGuest } from "@/lib/db/guest-rsvps";
-import { GUEST_COOKIE, guestIdsFrom } from "@/lib/guest-rsvp.util";
+import { GUEST_PROOF_COOKIE, provenGuestIds } from "@/lib/guest-proof";
 import { takeAllowance } from "@/lib/code-allowance";
 import { UserFacingError } from "@/lib/db/errors";
 import { validateApplication } from "@/lib/applications.util";
@@ -51,7 +51,7 @@ export async function submitApplication(form: FormData): Promise<Result<{ id: st
   // already, so there's no code to send. Only the browser that holds the RSVP
   // (its cookie) can apply as it.
   const guestId = field("guestId");
-  const guest = guestId ? await getVerifiedGuest(guestIdsFrom((await cookies()).get(GUEST_COOKIE)?.value), guestId) : null;
+  const guest = guestId ? await getVerifiedGuest(provenGuestIds((await cookies()).get(GUEST_PROOF_COOKIE)?.value), guestId) : null;
   if (guestId && !guest) return { ok: false, error: "That RSVP isn't from this browser — join without it, or RSVP again." };
   const wait = guest ? null : cooldownError(email);
   if (wait) return { ok: false, error: wait };

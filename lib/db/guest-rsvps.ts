@@ -47,6 +47,13 @@ async function openEventFor(token: string) {
   return { event, invitedBy: sharerId };
 }
 
+// a code is good for half an hour, and in that time the event can be
+// cancelled, taken off the public page, or the link to it stopped
+async function assertStillOpen(eventId: string, invitedBy: number | null): Promise<void> {
+  const [link] = invitedBy === null ? [] : await db.select({ token: eventShareLinks.token }).from(eventShareLinks).where(and(eq(eventShareLinks.eventId, eventId), eq(eventShareLinks.memberId, invitedBy), isNull(eventShareLinks.revokedAt)));
+  await openEventFor(link?.token ?? eventId);
+}
+
 function cooldownError(lastSent: Date | null): string | null {
   const wait = lastSent ? RESEND_COOLDOWN_MS - (Date.now() - lastSent.getTime()) : 0;
   return wait > 0 ? `A code was just sent — check your inbox, or try again in ${Math.ceil(wait / 1000)} seconds.` : null;
@@ -105,11 +112,15 @@ export async function startGuestRsvp(token: string, name: string, email: string,
   const handle = randomUUID();
   const code_ = { codeHandle: handle, codeHash: hashCode(code), codeExpiresAt: new Date(Date.now() + GUEST_CODE_MINUTES * 60_000), codeAttempts: 0, codeSentAt: new Date(), pendingDeclined: declined, pendingMessage: message };
   const [existing] = await db
-    .select({ id: eventGuestRsvps.id })
+    .select({ id: eventGuestRsvps.id, confirmedAt: eventGuestRsvps.confirmedAt })
     .from(eventGuestRsvps)
     .where(and(eq(eventGuestRsvps.eventId, event.id), sql`lower(${eventGuestRsvps.email}) = lower(${address})`));
   const [row] = existing
-    ? await db.update(eventGuestRsvps).set(code_).where(eq(eventGuestRsvps.id, existing.id)).returning({ id: eventGuestRsvps.id })
+    ? await db
+        .update(eventGuestRsvps)
+        .set({ ...code_, ...(existing.confirmedAt === null ? { name: name.trim(), invitedBy } : {}) })
+        .where(eq(eventGuestRsvps.id, existing.id))
+        .returning({ id: eventGuestRsvps.id })
     : await db
         .insert(eventGuestRsvps)
         .values({ id: randomUUID(), eventId: event.id, invitedBy, name: name.trim(), email: address, ...code_ })
@@ -119,8 +130,8 @@ export async function startGuestRsvp(token: string, name: string, email: string,
 }
 
 /* A browser that already confirmed this address, for any event, needn't prove
-   it again: the ids in its cookie are unguessable, so holding one whose
-   confirmed RSVP has this address shows the address was confirmed here. That
+   it again: `knownIds` are the RSVPs it holds signed proof of (lib/guest-proof),
+   so one with this address shows the address was confirmed here. The new
    RSVP's id is what's returned, and null when there's no such proof (the
    caller then sends a code as usual), so this never makes an RSVP for an
    address the browser hasn't confirmed. */
@@ -139,11 +150,6 @@ export async function confirmRememberedGuest(token: string, name: string, email:
   const { event, invitedBy } = await openEventFor(token);
   // an address that has since become a member's is theirs to RSVP with by signing in
   if (await getMemberByEmail(address)) return null;
-  const [started] = await db
-    .select({ recent: count() })
-    .from(eventGuestRsvps)
-    .where(and(eq(eventGuestRsvps.eventId, event.id), gt(eventGuestRsvps.codeSentAt, new Date(Date.now() - 3_600_000))));
-  if ((started?.recent ?? 0) >= STARTS_PER_EVENT_PER_HOUR) throw new GuestRsvpError("Lots of people are RSVPing at once — try again in a little while.");
   return db.transaction(async (tx) => {
     const [existing] = await tx
       .select()
@@ -152,10 +158,14 @@ export async function confirmRememberedGuest(token: string, name: string, email:
       .for("update");
     const settled = { confirmedAt: existing?.confirmedAt ?? new Date(), codeHash: null, codeHandle: null, codeExpiresAt: null, declined, message, pendingDeclined: null, pendingMessage: null };
     let id = existing?.id;
-    if (id) await tx.update(eventGuestRsvps).set(settled).where(eq(eventGuestRsvps.id, id));
+    // one still unconfirmed may have been started by anyone, so it takes this
+    // request's name and inviter, not theirs
+    const mine = existing && existing.confirmedAt === null ? { name: name.trim(), invitedBy } : {};
+    if (id) await tx.update(eventGuestRsvps).set({ ...settled, ...mine }).where(eq(eventGuestRsvps.id, id));
     else {
       id = randomUUID();
-      await tx.insert(eventGuestRsvps).values({ id, eventId: event.id, invitedBy, name: name.trim(), email: address, codeSentAt: new Date(), ...settled });
+      // no code was sent, so it mustn't count towards the limits on sending them
+      await tx.insert(eventGuestRsvps).values({ id, eventId: event.id, invitedBy, name: name.trim(), email: address, codeSentAt: new Date(0), ...settled });
     }
     await settleAnswer(tx, id, declined);
     return id;
@@ -232,6 +242,7 @@ export async function confirmGuestRsvp(handle: string, code: string): Promise<st
   const confirmed = await db.transaction(async (tx) => {
     const row = await checkCode(tx, handle, code);
     if (!row) return null;
+    await assertStillOpen(row.eventId, row.invitedBy);
     const { declined, message } = waitingAnswer(row);
     await tx
       .update(eventGuestRsvps)

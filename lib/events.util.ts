@@ -247,6 +247,7 @@ export function validateEventDraft(d: EventDraft, { creating = false, now = new 
     if (problem) return problem;
   } else if (d.agenda && d.agenda.length > 0) return "Only a meeting has an agenda.";
   if (d.public && d.kind === "meeting") return "A meeting is for its circle's members, so it can't be open to the public.";
+  if (d.public && (d.roles?.length ?? 0) > 0) return "Signing up for a role needs a Circles account, so an event with roles can't be open to the public.";
   if (d.hostCircleId && d.kind === "meeting") return "A meeting is proposed by you, not hosted by a circle.";
   if (d.reminders !== undefined && !normalizeReminders(d.reminders)) return `Pick up to ${MAX_REMINDERS} reminders, each between 1 hour and ${MAX_REMINDER_DAYS} days before.`;
   if (d.repeat) {

@@ -239,7 +239,9 @@ export function EventFormPage(props: EventFormPageProps) {
   // public page but not put on it afterwards.
   const canOpen = !gov && !!circle && circleCanListEvents(circle);
   const lockedClosed = mode === "edit" && !!event?.hostCircleId && !initialValues.isPublic;
-  const opened = isPublic && canOpen && !lockedClosed;
+  // a guest can't take a role, so an event with roles can't be open
+  const hasRoles = slots.some((x) => x.label.trim());
+  const opened = isPublic && canOpen && !lockedClosed && !hasRoles;
   // a circle can only host if it has members of its own — the city's roster is
   // implicit, so it isn't offered — and only an event shown to itself or to a
   // circle it's part of, so the options follow the Circle chosen above
@@ -331,7 +333,6 @@ export function EventFormPage(props: EventFormPageProps) {
     }
   }
 
-  const hasRoles = slots.some((x) => x.label.trim());
   function openView(next: "slots" | "agenda" | "reminders") {
     setViewStart({ slots, agenda, reminders: chosen, remindersSet });
     // a blank one to type into, if there's none yet
@@ -827,11 +828,13 @@ export function EventFormPage(props: EventFormPageProps) {
               {canOpen && circle && (
                 <div>
                   <label className="flex min-h-11 cursor-pointer items-center gap-3 font-sans text-sm font-bold">
-                    <input type="checkbox" checked={opened} disabled={lockedClosed} onChange={(ev) => setIsPublic(ev.target.checked)} className="size-5 shrink-0 cursor-pointer accent-ink disabled:cursor-not-allowed" />
+                    <input type="checkbox" checked={opened} disabled={lockedClosed || hasRoles} onChange={(ev) => setIsPublic(ev.target.checked)} className="size-5 shrink-0 cursor-pointer accent-ink disabled:cursor-not-allowed" />
                     Open to the public
                   </label>
                   <p className="mt-1.5 font-serif text-sm leading-[1.45] text-soft">
-                    {lockedClosed
+                    {hasRoles
+                      ? "Not for events with roles."
+                      : lockedClosed
                       ? `${hostCircle?.name ?? "The host circle"}'s members consented to this as it was proposed, so it can't be opened to the public now.`
                       : `Listed on ${circle.name}'s public events page. Anyone can RSVP as a guest.`}
                   </p>

@@ -1,11 +1,12 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { addDays, localDay } from "@/lib/recurrence.util";
 import type { EventDetails, EventDraft } from "@/lib/events.util";
-import { cancelEvent, createEvent, getEvent, setRsvp, updateEventDetails } from "./events";
+import { cancelEvent, createEvent, getEvent, getEventsForMember, setRsvp, updateEventDetails } from "./events";
+import { getProposalsForMember, respondToProposal } from "./proposals";
 import { getSharedEvent } from "./event-shares";
 import { confirmGuestRsvp, confirmRememberedGuest, getGuestForStopPage, rememberedGuest, startGuestRsvp } from "./guest-rsvps";
 import { getPublicEvents } from "./public-events";
-import { addCircle, addMember, guestRsvpId, join, resetDb } from "./testing";
+import { addCircle, addMember, ageGuestCode, guestRsvpId, join, resetDb } from "./testing";
 
 const eventDay = addDays(localDay(), 10);
 
@@ -84,6 +85,23 @@ describe("opening an event to the public", () => {
     expect(dates.length).toBeGreaterThan(1);
     expect(dates.every((d) => d.public)).toBe(true);
     expect((await getPublicEvents("the903"))!.events).toHaveLength(dates.length);
+  });
+});
+
+describe("what can't be opened to the public", () => {
+  it("is an event with roles", async () => {
+    await expect(make({ roles: [{ label: "Shift lead", min: 1 }] })).rejects.toThrow(/roles/);
+  });
+
+  it("is a date of a hosted series that was taken off, even by editing an earlier one", async () => {
+    const e = await make({ hostCircleId: "council", repeat: { frequency: "weekly" } });
+    const [proposal] = await getProposalsForMember(2);
+    await respondToProposal(2, proposal!.id, "like");
+    const seriesDates = async () => (await getEventsForMember(1)).filter((x) => x.title === e.title).sort((a, b) => a.date.localeCompare(b.date));
+    const [, second, third] = await seriesDates();
+    await updateEventDetails(1, third!.id, details(third!, { public: false }), "upcoming");
+    await updateEventDetails(1, second!.id, details(second!, { public: true }), "upcoming");
+    expect((await seriesDates()).map((d) => !!d.public).slice(0, 3)).toEqual([true, true, false]);
   });
 });
 
@@ -194,6 +212,26 @@ describe("a guest RSVPing to an open event", () => {
     // asking again changes the answer rather than adding a second RSVP
     await confirmRememberedGuest(second.id, "Ona Park", "ona@example.test", { declined: true }, [proof]);
     expect((await getEvent(second.id))?.guests ?? []).toEqual([]);
+  });
+
+  it("takes the name from whoever confirms, not from whoever started an RSVP for their address", async () => {
+    const first = await make({ title: "Block party" });
+    const second = await make({ title: "Cleanup" });
+    const started = await startGuestRsvp(first.id, "Ona Park", "ona@example.test");
+    const proof = await guestRsvpId(started.handle);
+    await confirmGuestRsvp(started.handle, started.code);
+    await ageGuestCode("event_guest_rsvps", proof, "cooldown-over");
+    await startGuestRsvp(second.id, "Rude Name", "ona@example.test");
+    await confirmRememberedGuest(second.id, "Ona Park", "ona@example.test", { declined: false }, [proof]);
+    expect((await getEvent(second.id))?.guests).toEqual(["Ona"]);
+  });
+
+  it("takes no code once the event is off the public page", async () => {
+    const e = await make();
+    const started = await startGuestRsvp(e.id, "Ona Park", "ona@example.test");
+    await updateEventDetails(1, e.id, details(e, { public: false }));
+    await expect(confirmGuestRsvp(started.handle, started.code)).rejects.toThrow(/doesn't lead to an event/);
+    expect((await getEvent(e.id))?.guests ?? []).toEqual([]);
   });
 
   it("stops at once when the event is taken off the public page; the guest stays on the list", async () => {

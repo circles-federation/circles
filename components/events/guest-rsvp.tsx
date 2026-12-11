@@ -39,6 +39,8 @@ interface GuestRsvpProps {
   guest: GuestAnswered | null;
   // whose details the form starts with
   prefill?: { name: string; email: string } | null;
+  // a member RSVPing as a guest, who has no need to be asked to join
+  signedIn?: boolean;
   // who'll read a note left with "can't go", finishing "Only … will see it."
   readers: string;
 }
@@ -50,7 +52,7 @@ interface GuestRsvpProps {
    here and opens the dialog ready to confirm with one press. Once this browser has
    answered, the button says how, and can change it with no new code, or take
    it back. */
-export function GuestRsvp({ token, guest, prefill = null, readers }: GuestRsvpProps) {
+export function GuestRsvp({ token, guest, prefill = null, signedIn = false, readers }: GuestRsvpProps) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   // the answer the dialog is sending, and the note that goes with a "can't go"
@@ -324,9 +326,11 @@ export function GuestRsvp({ token, guest, prefill = null, readers }: GuestRsvpPr
                   {declined ? "Thanks for letting us know" : "You’re going"}, {name.trim().split(/\s+/)[0]}.
                 </p>
                 <p className="mt-1 font-serif text-base text-soft">{declined ? "Your answer is sent." : "Your name is on the list."}</p>
-                <ButtonLink href={`/join?guest=${id}`} className="mt-6 w-full justify-center text-center">
-                  Join Circles
-                </ButtonLink>
+                {!signedIn && (
+                  <ButtonLink href={`/join?guest=${id}`} className="mt-6 w-full justify-center text-center">
+                    Join Circles
+                  </ButtonLink>
+                )}
               </div>
             )}
           </div>
